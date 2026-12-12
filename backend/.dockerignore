@@ -1,0 +1,16 @@
+.git
+.github
+.agents
+.aws
+.codex
+.env
+.env.*
+.venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.coverage*
+htmlcov
+coverage.xml
+dist
+tests
