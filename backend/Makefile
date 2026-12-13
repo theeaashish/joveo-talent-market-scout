@@ -32,7 +32,7 @@ migrate: ## Generate a migration with msg="description"
 	@if [ -z "$${MIGRATION_MESSAGE}" ]; then printf '%s\n' 'Usage: make migrate msg="description"' >&2; exit 2; fi
 	$(UV) alembic revision --autogenerate --message="$${MIGRATION_MESSAGE}"
 
-checkpoints: ## Bootstrap the LangGraph checkpoint schema after migrations
+checkpoints: ## Bootstrap LangGraph checkpoints and preferences after migrations
 	$(UV) python -m app.agent.checkpoints
 
 upgrade: ## Apply migrations through head

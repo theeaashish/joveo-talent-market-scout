@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.db.session import get_db
+from app.modules.research.service import require_worker
 
 health_router = APIRouter(prefix="/health", tags=["health"])
 
@@ -27,10 +28,8 @@ async def readiness(
     """Verify the background worker is alive and PostgreSQL responds within timeout."""
     worker = getattr(request.app.state, "worker", None)
 
-    if worker is not None and worker.done():
-        raise AppError(
-            "Worker stopped. Restart the service.", status_code=503, code="WORKER_UNAVAILABLE"
-        )
+    if worker is not None:
+        require_worker(worker)
 
     timeout = get_settings().DB_HEALTHCHECK_TIMEOUT_SECONDS
 

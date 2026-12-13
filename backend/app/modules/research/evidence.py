@@ -1,9 +1,11 @@
+from bisect import bisect_right
 from uuid import UUID
 
 from app.agent.state import SearchState
 from app.core.exceptions import NotFoundError
+from app.modules.research.cursors import Cursor
 from app.modules.research.schemas import EvidencePage, EvidenceQuery
-from app.modules.research.service import InvalidInput, digest
+from app.modules.research.service import InvalidInput
 
 
 def build_index(state: SearchState) -> dict:
@@ -48,7 +50,9 @@ def build_index(state: SearchState) -> dict:
     return {"items": items, "facts": {k: v.model_dump(mode="json") for k, v in facts.index.items()}}
 
 
-def evidence_page(index: dict, run_id: UUID, query: EvidenceQuery) -> EvidencePage:
+def evidence_page(
+    index: dict, run_id: UUID, query: EvidenceQuery, owner: str, secret: bytes
+) -> EvidencePage:
     """Slice one cursor-addressed page of evidence items, optionally filtered by fact_id."""
     items = index["items"]
     calculation = None
@@ -56,29 +60,28 @@ def evidence_page(index: dict, run_id: UUID, query: EvidenceQuery) -> EvidencePa
 
     if query.fact_id:
         fact = index["facts"].get(query.fact_id)
+
         if fact is None:
             raise NotFoundError("Fact not found.")
 
         ids = sorted(fact[query.set + "_ids"])
         calculation = {k: v for k, v in fact.items() if k not in ("support_ids", "base_ids")}
 
-    # A retained report is immutable and bounded to 300 rows. Resolve opaque cursors
-    # against this exact run and filter without trusting a caller-supplied offset.
-    def cursor(key: str) -> str:
-        """Compute an opaque SHA-256 cursor tied to run, fact filter, set, and item key."""
-        return digest([str(run_id), query.fact_id, query.set, key])
+    cursor = Cursor(
+        secret, ("evidence", owner, str(run_id), query.fact_id, query.set, "evidence_id asc")
+    )
 
     if query.cursor is not None:
-        for position, key in enumerate(ids):
-            if cursor(key) == query.cursor:
-                ids = ids[position + 1 :]
-                break
-        else:
+        key = cursor.decode(query.cursor)
+
+        if key not in items:
             raise InvalidInput("Invalid evidence cursor.")
+
+        ids = ids[bisect_right(ids, key) :]
 
     page = ids[: query.limit]
 
     return EvidencePage(
         items=[{**items[key], "calculation": calculation} for key in page],
-        next_cursor=cursor(page[-1]) if len(ids) > query.limit else None,
+        next_cursor=cursor.encode(page[-1]) if len(ids) > query.limit else None,
     )

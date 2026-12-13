@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 from app.agent.schemas.clarification import Clarification
 from app.agent.schemas.intake import HiringRequest, ScopeDraft
 
+RunStatus = Literal["queued", "running", "awaiting_clarification", "completed", "failed"]
+
 
 class Problem(BaseModel):
     """Public error summary surfaced on a failed research run."""
@@ -21,7 +23,7 @@ class RunView(BaseModel):
     """Public status projection for a research run."""
 
     id: UUID
-    status: Literal["queued", "running", "awaiting_clarification", "completed", "failed"]
+    status: RunStatus
     stage: Literal["intake", "plan", "search", "analysis", "report", "finished"]
     created_at: datetime
     updated_at: datetime
@@ -45,7 +47,7 @@ class EvidenceQuery(BaseModel, extra="forbid"):
 
     fact_id: str | None = Field(default=None, min_length=1, max_length=200)
     set: Literal["support", "base"] = "support"
-    cursor: str | None = Field(default=None, max_length=100)
+    cursor: str | None = Field(default=None, max_length=512)
     limit: int = Field(default=20, ge=1, le=100)
 
 
@@ -53,4 +55,33 @@ class EvidencePage(BaseModel):
     """Paginated evidence slice with an opaque cursor for the next page."""
 
     items: list[dict]
+    next_cursor: str | None
+
+
+class HistoryQuery(BaseModel, extra="forbid"):
+    """Query parameters for cursor-paginated listing of owned research runs."""
+
+    status: RunStatus | None = None
+    cursor: str | None = Field(default=None, max_length=512)
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class RunSummary(BaseModel):
+    """Lightweight run metadata returned in paginated history responses."""
+
+    id: UUID
+    role: str | None
+    location: str | None
+    status: RunStatus
+    result_kind: Literal["no_evidence", "brief"] | None
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None
+    expires_at: datetime | None
+
+
+class HistoryPage(BaseModel):
+    """Paginated slice of run summaries with an opaque cursor for the next page."""
+
+    items: list[RunSummary]
     next_cursor: str | None

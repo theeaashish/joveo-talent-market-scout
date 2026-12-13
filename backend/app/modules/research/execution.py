@@ -6,13 +6,14 @@ from typing import cast
 import structlog
 from langgraph.types import StateSnapshot
 from psycopg import Error as CheckpointError
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.graph import ResearchGraph, StageObserver, pending_clarification, resume, start
 from app.agent.schemas.intake import HiringRequest, PreferenceSnapshot
 from app.agent.state import IntakeInput, SearchState
+from app.core.config import get_settings
 from app.db.models import ResearchReport, ResearchRun
 from app.modules.research.evidence import build_index
 from app.modules.research.repository import active_action
@@ -42,7 +43,8 @@ def terminal(hours: int, problem: dict | None = None) -> dict:
         action=None,
         problem=problem,
         finished_at=now,
-        expires_at=now + timedelta(hours=hours),
+        # PostgreSQL LEAST ignores a null provider deadline. Recovery uses this same cap.
+        expires_at=func.least(ResearchRun.expires_at, now + timedelta(hours=hours)),
     )
 
 
@@ -62,6 +64,7 @@ async def recover(db: AsyncSession, hours: int) -> None:
 def pause_record(snapshot: StateSnapshot, *, accepted: bool = False) -> dict | None:
     """Extract the checkpointed pause metadata and clarification payload, if paused."""
     pause = pending_clarification(snapshot, accepted=accepted)
+
     if not pause:
         return None
 
@@ -136,6 +139,7 @@ def projection(snapshot: StateSnapshot, hours: int) -> tuple[dict, ResearchRepor
         return values, None
 
     problem = state.get("problem")
+
     if problem:
         values.update(
             terminal(
@@ -168,8 +172,17 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
 
     async def observe(stage: str) -> None:
         """Persist stage transitions on the active ResearchRun row."""
+        changes: dict = {"stage": stage}
+        provider_hours = get_settings().PROVIDER_TTL_HOURS
+
+        if stage == "search" and provider_hours:
+            # Start conservatively before the first retrieval. Later rounds cannot extend it.
+            changes["expires_at"] = func.coalesce(
+                ResearchRun.expires_at, datetime.now(UTC) + timedelta(hours=provider_hours)
+            )
+
         async with sessions.begin() as db:
-            await db.execute(update(ResearchRun).where(*active_action(work)).values(stage=stage))
+            await db.execute(update(ResearchRun).where(*active_action(work)).values(**changes))
 
         logger.info("research_stage", run_id=str(work.id), stage=stage)
 
@@ -178,6 +191,7 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
     try:
         snapshot = await invoke(graph, work, observe)
         values, report = projection(snapshot, hours)
+        values["warnings"] = list(dict.fromkeys([*work.warnings, *values["warnings"]]))
     except (CheckpointError, SQLAlchemyError):
         # Never turn unavailable persistence into a missing checkpoint or retry an uncertain write.
         raise

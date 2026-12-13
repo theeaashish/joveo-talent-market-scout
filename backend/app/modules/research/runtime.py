@@ -19,7 +19,13 @@ from app.providers.llm.gemini import (
 @asynccontextmanager
 async def production_graph(settings: Settings) -> AsyncGenerator[ResearchGraph, None]:
     """Build and yield the production ResearchGraph wired with live Gemini and Adzuna clients."""
+    if not {"HISTORY_TTL_HOURS", "PAUSE_TTL_HOURS"} <= settings.model_fields_set:
+        raise RuntimeError(
+            "Set HISTORY_TTL_HOURS and PAUSE_TTL_HOURS within verified usage rights."
+        )
+
     key = settings.GEMINI_API_KEY
+
     if not (key and settings.ADZUNA_APP_ID and settings.ADZUNA_APP_KEY and settings.API_TOKENS):
         raise RuntimeError("Configure private API_TOKENS and Gemini and Adzuna credentials.")
 

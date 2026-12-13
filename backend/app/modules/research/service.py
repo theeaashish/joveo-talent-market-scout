@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ from app.agent.schemas.clarification import Clarification, ClarificationResponse
 from app.agent.schemas.intake import HiringRequest, PreferenceSnapshot
 from app.core.exceptions import AppError, ConflictError
 from app.db.models import ResearchRun
+from app.modules.preferences.service import Preferences, PreferencesUnavailable
 from app.modules.research.repository import at_capacity, expired, owned_run
 
 
@@ -34,8 +36,21 @@ class CapacityExceeded(AppError):
     status_code = 429
 
 
+def require_worker(worker: asyncio.Task[None]) -> None:
+    """Verify the background worker task is still active, raising 503 otherwise."""
+    if worker.done() or worker.cancelling():
+        raise AppError(
+            "Worker stopped. Restart the service.", status_code=503, code="WORKER_UNAVAILABLE"
+        )
+
+
 async def create_run(
-    db: AsyncSession, owner: str, key: str, body: HiringRequest
+    db: AsyncSession,
+    owner: str,
+    key: str,
+    body: HiringRequest,
+    preferences: Preferences,
+    worker: asyncio.Task[None],
 ) -> tuple[ResearchRun, bool]:
     """Create a queued ResearchRun or replay an idempotent existing run for the same key."""
     if body.review_plan:
@@ -58,15 +73,30 @@ async def create_run(
 
             return existing, False
 
+        require_worker(worker)
+
         if await at_capacity(db, owner):
             raise CapacityExceeded("Wait for open research to finish before starting another run.")
+
+    # Admission is serialized by the caller. Release the DB connection before Store I/O.
+    warnings = []
+
+    try:
+        defaults = await preferences.read(owner)
+    except PreferencesUnavailable:
+        defaults = PreferenceSnapshot()
+        warnings.append("PREFERENCES_UNAVAILABLE")
+
+    async with db.begin():
+        require_worker(worker)
 
         run = ResearchRun(
             owner_id=owner,
             create_key=key,
             request_digest=fingerprint,
             request=request,
-            defaults=PreferenceSnapshot().model_dump(),
+            defaults=defaults.model_dump(),
+            warnings=warnings,
             action={"kind": "start"},
         )
         db.add(run)
@@ -75,7 +105,11 @@ async def create_run(
 
 
 async def queue_resume(
-    db: AsyncSession, owner: str, run_id: UUID, body: ClarificationResponse
+    db: AsyncSession,
+    owner: str,
+    run_id: UUID,
+    body: ClarificationResponse,
+    worker: asyncio.Task[None],
 ) -> tuple[ResearchRun, bool]:
     """Validate clarification answers, record an idempotent receipt, and queue resume."""
     payload = body.model_dump(mode="json")
@@ -92,6 +126,7 @@ async def queue_resume(
             return run, False
 
         pause = run.pause
+
         if not pause or pause["payload"]["pause_id"] != body.pause_id:
             raise ConflictError("Refresh the run before answering.", code="STALE_PAUSE")
 
@@ -99,6 +134,8 @@ async def queue_resume(
             exchange = Clarification.model_validate(pause["payload"]).validate_response(body)
         except ValueError as exc:
             raise InvalidInput("Answer exactly the pending questions with valid choices.") from exc
+
+        require_worker(worker)
 
         run.receipts = {
             **run.receipts,

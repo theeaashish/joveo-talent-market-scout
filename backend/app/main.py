@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.agent.checkpoints import open_store
 from app.api.health import health_router
 from app.api.router import api_router
 from app.core.config import get_settings
@@ -11,6 +12,7 @@ from app.core.exceptions import ErrorEnvelopeCORSMiddleware, register_exception_
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
 from app.db.session import create_db_engine, create_session_factory
+from app.modules.preferences.service import Preferences
 from app.modules.research import runtime
 from app.modules.research.worker import open_worker
 
@@ -24,12 +26,18 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         """Manage DB engine, production graph, and background worker across app startup/shutdown."""
         configure_logging(settings)
+
+        if not settings.CURSOR_SIGNING_KEY:
+            raise RuntimeError("Configure a private CURSOR_SIGNING_KEY of at least 32 characters.")
+
+        app.state.cursor_key = settings.CURSOR_SIGNING_KEY.get_secret_value().encode()
         engine = create_db_engine(settings)
         app.state.db_engine = engine
         app.state.db_session_factory = create_session_factory(engine)
 
         try:
             async with (
+                open_store(settings.DATABASE_URL) as store,
                 runtime.production_graph(settings) as graph,
                 open_worker(
                     settings.DATABASE_URL,
@@ -38,6 +46,7 @@ def create_app() -> FastAPI:
                     settings.HISTORY_TTL_HOURS,
                 ) as worker,
             ):
+                app.state.preferences = Preferences(store)
                 app.state.worker = worker
                 yield
         finally:
@@ -53,6 +62,7 @@ def create_app() -> FastAPI:
     )
     app.state.admission = asyncio.Lock()
     register_exception_handlers(app)
+
     app.add_middleware(
         ErrorEnvelopeCORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
@@ -63,6 +73,7 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestContextMiddleware)
+
     app.include_router(health_router)
     app.include_router(api_router)
 

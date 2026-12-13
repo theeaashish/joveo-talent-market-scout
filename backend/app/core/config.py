@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     TEST_DATABASE_URL: str | None = Field(default=None, repr=False)
     PAUSE_TTL_HOURS: int = Field(default=24, gt=0)
     HISTORY_TTL_HOURS: int = Field(default=24, gt=0)
+    PROVIDER_TTL_HOURS: int | None = Field(default=None, gt=0)
+    CURSOR_SIGNING_KEY: SecretStr | None = Field(default=None, min_length=32, repr=False)
     API_TOKENS: dict[str, SecretStr] = Field(default_factory=dict, repr=False)
     GEMINI_API_KEY: SecretStr | None = Field(default=None, repr=False, min_length=1)
     ADZUNA_APP_ID: SecretStr | None = Field(default=None, repr=False, min_length=1)
@@ -42,6 +44,9 @@ class Settings(BaseSettings):
     @classmethod
     def validate_tokens(cls, tokens: dict[str, SecretStr]) -> dict[str, SecretStr]:
         """Ensure API tokens are distinct, printable ASCII strings of at least 16 chars."""
+        if any(not owner or "." in owner or "\x00" in owner for owner in tokens):
+            raise ValueError("Use nonempty Store owner IDs without periods or NUL bytes")
+
         values = [token.get_secret_value() for token in tokens.values()]
 
         if len(set(values)) != len(values) or any(

@@ -22,7 +22,9 @@ make upgrade
 make checkpoints
 ```
 
-For the HTTP service, uncomment and fill in `GEMINI_API_KEY`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` in the ignored `.env`. Generate a local bearer token with `openssl rand -hex 32`. Set `API_TOKENS='{"reviewer":"<paste the generated token here>"}'`. Each stable owner ID needs a different secret. Keep these values server-side, including in a future Next.js app. Use a separate local database for automated tests.
+For the HTTP service, uncomment and fill in `GEMINI_API_KEY`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` in the ignored `.env`. Generate a local bearer token with `openssl rand -hex 32`. Set `API_TOKENS='{"reviewer":"<paste the generated token here>"}'`. Use stable, nonempty owner IDs without periods or NUL bytes for LangGraph namespaces. Each ID needs a different secret. Keep these values server-side, including in a future Next.js app. Use a separate local database for automated tests.
+
+Generate a separate `CURSOR_SIGNING_KEY` with `openssl rand -hex 32` and keep it stable across restarts. Set positive `HISTORY_TTL_HOURS` and `PAUSE_TTL_HOURS` in the same file after verifying that the provider permits durable processing, model use and history. Configure `PROVIDER_TTL_HOURS` when a stricter source deadline applies. Leave time for processing, purge retries, outages and backup deletion. Avoid live use if those requirements cannot be met.
 
 Run `make dev` with **one Uvicorn process**. The API is served at `http://127.0.0.1:8000` and the OpenAPI documentation at `http://127.0.0.1:8000/docs`.
 
@@ -97,18 +99,42 @@ curl -H "$auth" "$run/evidence?fact_id=skill.python&set=support"
 - The bearer credential determines ownership. Missing or invalid credentials return 401. Foreign, expired or missing runs return 404. An unavailable result returns 409. New starts are limited to three queued and five open runs per owner. A 429 includes `Retry-After`. Resumes and replays remain available at capacity.
 - Evidence is ordered by ID. Use `set=base` for a fact's denominator or omit `fact_id` for all retained postings. Pass `next_cursor` as `cursor` with the same filters. The page size is 1–100. Reads never contact providers. Failed runs expose a safe `problem` on the status resource.
 
+### Memory, history and progress
+
+All routes below use the same bearer header. Query parameters never carry credentials. For a browser, use a streaming fetch through an authenticated backend that keeps the local token private.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/v1/preferences` | 200 with `{"currency":null}` or the saved currency. |
+| `PUT /api/v1/preferences` | Accepts only `{"currency":"INR"}` with a valid uppercase ISO code. Returns 200 and the saved value. |
+| `DELETE /api/v1/preferences` | 204 even if already absent. |
+| `GET /api/v1/runs` | Optional `status`, `limit` (default 20, 1–100), `cursor`. Returns `items` and nullable `next_cursor`. Each summary includes ID, role, location, status, result kind and timestamps. Unresolved fields can be null. |
+| `GET /api/v1/runs/{id}/stream` | Read-only AG-UI events over `text/event-stream`. Connect again after a successful REST resume. |
+
+Only explicit preference operations write to the owner’s LangGraph Store record. New starts freeze its value. Current request currency wins, followed by memory and market currency. Store failures return 503 on preference endpoints. A new run can continue with a `PREFERENCES_UNAVAILABLE` warning. Replays use the original snapshot.
+
+History uses descending creation time and UUID. Evidence uses ascending evidence ID. Both cursors authenticate the position, owner, resource, filters and sort using HMAC-SHA256. Treat tokens as opaque. Changing page size is allowed. Invalid or mismatched tokens return 422. Key rotation invalidates outstanding cursors.
+
+The [AG-UI lifecycle](https://docs.ag-ui.com/concepts/events) starts with `RUN_STARTED`. The research ID is the thread ID. Each accepted resume gets a new execution ID. Each connection receives a current `STATE_SNAPSHOT` and a `CUSTOM` event named `research.<status>`, repeated on observed changes. Stages are `intake`, `plan`, `search`, `analysis`, `report` and `finished`. The observer checks committed rows every 500 ms. Short transitions may coalesce. Idle connections receive SSE comment heartbeats every 15 seconds. There is no event log or replay.
+
+- On clarification, the snapshot includes the public questions. `RUN_FINISHED` carries an interrupt outcome with the pause ID. Submit answers to the REST resume endpoint.
+- On completion, `RUN_FINISHED` carries a success outcome. Read the report from the result endpoint.
+- On failure, `RUN_ERROR` closes the stream. Check REST status to distinguish research failure from a lost observation. Disconnects leave execution alone.
+
 ### Execution and recovery
 
 Alembic owns `research_runs` and `research_reports`. The first stores the request, pending action, progress, pause and answer receipts. The second stores one validated result, its Markdown and a private evidence index. Report insertion and the guarded completion update commit together. LangGraph owns checkpoints in the separate `langgraph` schema. The server UUID is also the thread ID.
 
 A dedicated PostgreSQL session holds an advisory lock. A second worker fails startup. The consumer claims the oldest queued action in a short transaction, releases it before provider work, and saves a pause, a result or a safe failure. An accepted resume must match the original saved interrupt. A missing or incompatible checkpoint yields `RECOVERY_REQUIRED`.
 
+New starts and resumes return 503 when the worker has stopped. Idempotent replays and reads remain available. After a terminal commit the worker removes redundant checkpoints. Startup, idle polls and post-execution passes retry outstanding cleanup in batches of 50. Expired rows become unreadable immediately. Cleanup locks and marks them, deletes thread data and then deletes the run with its report. Unexpired pauses retain their checkpoints. Preferences have an independent lifetime. Physical removal requires a running service and a working database. Arrange separate offline and backup enforcement for strict deadlines.
+
 Shutdown allows ten seconds for active work. On lock loss, a worker fault or an uncertain projection commit, readiness fails. Restart the process to acquire a fresh lock. Queued work continues, pauses retain their tokens, and committed results stay readable. Stranded running work becomes `EXECUTION_INTERRUPTED` because external calls may already have happened. Inspect the failure before submitting a new key. There is no automatic mid-call replay.
 
 
 ## Persistent intake and clarification
 
-Run `make upgrade` followed by `make checkpoints` before opening a persistent graph. The second command creates the restricted `langgraph` schema and applies the saver package migrations. It is safe to repeat after upgrades. Alembic owns the application schema separately. The local idle timeout defaults to 24 hours.
+Run `make upgrade` followed by `make checkpoints` before opening a persistent graph. The second command creates the restricted `langgraph` schema and applies both saver and Store package migrations. It is safe to repeat after upgrades. Alembic owns the application schema separately. Graph-only fixtures default to 24 hours.
 
 Use the async entry points in `app.agent.graph` with a validated `IntakeInput`, an injected extractor, and a mapping from supported country codes to verified native currencies. The initial run ID becomes the thread ID.
 
@@ -265,7 +291,9 @@ The example file omits operational overrides. These are local defaults. Check th
 | `GEMINI_DAILY_USED`, `GEMINI_RECENT_UNKNOWN` | 0 and true. Allow up to a minute before the first call. |
 | `GEMINI_GENERATIONS`, `GEMINI_INPUT_LIMIT`, `GEMINI_RUN_TOKENS` | 40 attempts, 20000 reserved tokens per call and 800000 per run |
 | `GEMINI_TIMEOUT_SECONDS`, `GEMINI_ACTIVE_SECONDS` | 35 per generation and 480 per run, excluding idle clarification time |
-| `PAUSE_TTL_HOURS`, `HISTORY_TTL_HOURS` | 24 each for local demos. Expiry hides records. It does not physically delete rows or checkpoints. |
+| `PAUSE_TTL_HOURS`, `HISTORY_TTL_HOURS` | Explicit positive values for live use. Pause time begins at interruption and history time at terminal projection. |
+| `PROVIDER_TTL_HOURS` | Optional cap starting before the first search. Repeated rounds and recovery cannot extend it. |
+| `CURSOR_SIGNING_KEY` | Required private random secret of at least 32 characters. |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_HEALTHCHECK_TIMEOUT_SECONDS` | 10, 20 and 2 |
 | `CORS_ORIGINS`, `CORS_ALLOW_CREDENTIALS` | `["http://localhost:3000"]` and true |
 
@@ -285,6 +313,9 @@ The research module reuses the graph’s request, clarification and report contr
 | Path | Purpose |
 | --- | --- |
 | `app/main.py` | Application factory, lifespan, and middleware wiring. |
+| `app/modules/preferences/` | Explicit currency API and owner-scoped Store access. |
+| `app/modules/research/history.py`, `cursors.py` | Lightweight history and signed keyset pagination. |
+| `app/modules/research/stream.py`, `retention.py` | Read-only SSE projection and retryable cleanup. |
 | `app/modules/research/router.py` | Research HTTP endpoints and response mapping. |
 | `app/modules/research/schemas.py` | Public run views, problems, result and evidence queries, and evidence pages. |
 | `app/modules/research/service.py` | Run creation, admission, idempotency and clarification replies. |

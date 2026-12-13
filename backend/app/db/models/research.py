@@ -47,6 +47,7 @@ class ResearchRun(TimestampMixin, Base):
     result_kind: Mapped[str | None]
     usage: Mapped[list] = mapped_column(JSONB, default=list)
     warnings: Mapped[list] = mapped_column(JSONB, default=list)
+    checkpoint_pending: Mapped[bool] = mapped_column(server_default="true")
     purge_pending: Mapped[bool] = mapped_column(default=False)
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

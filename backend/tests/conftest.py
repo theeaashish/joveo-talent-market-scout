@@ -162,3 +162,14 @@ def fixed_reference(monkeypatch):
             return AS_OF
 
     monkeypatch.setattr("app.agent.nodes.search.datetime", Reference)
+
+
+@pytest.fixture(autouse=True)
+def offline_settings(monkeypatch):
+    """Pin TTL and cursor signing settings to deterministic offline test values."""
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(get_settings(), "PAUSE_TTL_HOURS", 24)
+    monkeypatch.setattr(get_settings(), "HISTORY_TTL_HOURS", 24)
+    monkeypatch.setattr(get_settings(), "PROVIDER_TTL_HOURS", None)
+    monkeypatch.setattr(get_settings(), "CURSOR_SIGNING_KEY", SecretStr("offline-only-" * 4))

@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from sqlalchemy import delete, text
 from test_clarification import TEXAS
 
-from app.agent.checkpoints import bootstrap, open_checkpointer
+from app.agent.checkpoints import bootstrap, open_checkpointer, open_store
 from app.agent.graph import open_graph
 from app.core.config import get_settings
 from app.db.models import ResearchRun
@@ -91,6 +91,9 @@ async def server(test_engine, monkeypatch, fixed_reference):
                 )
             ).all()
 
+        async with open_store(url) as store:
+            for owner in ("a", "b"):
+                await store.adelete(("users", owner, "preferences"), "market")
         async with open_checkpointer(url) as saver:
             for run_id in ids:
                 await saver.adelete_thread(str(run_id))
@@ -338,6 +341,9 @@ async def test_outage(server):
         failed = await wait_for(client, path, "failed")
 
         assert failed["problem"]["code"] == "SOURCE_UNAVAILABLE"
+        stream = await client.get(path + "/stream")
+        error = json.loads(stream.text.strip().splitlines()[-1].removeprefix("data: "))
+        assert error["type"] == "RUN_ERROR" and error["code"] == "SOURCE_UNAVAILABLE"
         assert (await client.get(path + "/result")).status_code == 409
 
 
@@ -467,6 +473,8 @@ async def test_active_cancellation_preserves_queue(server, monkeypatch, lose_loc
             monkeypatch.setattr(worker, "check_lock", release)
             await asyncio.wait_for(app.state.worker, 4)
             assert (await client.get("/health/ready")).status_code == 503
+            assert (await create(client, "rejected")).status_code == 503
+            assert (await create(client)).status_code == 200
             monkeypatch.setattr(worker, "check_lock", original)
 
     assert cancelled.is_set() and extract.await_count == 1
@@ -509,6 +517,7 @@ async def test_startup_and_openapi_without_provider_traffic(test_engine, monkeyp
             ROOT + "/{id}",
             ROOT + "/{id}/resume",
             ROOT + "/{id}/result",
+            ROOT + "/{id}/stream",
             ROOT + "/{id}/evidence",
         }
         assert "offline-test-credential" not in str(paths)
