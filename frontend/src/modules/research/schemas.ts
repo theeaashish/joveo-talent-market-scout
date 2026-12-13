@@ -1,13 +1,21 @@
 import { z } from "zod";
 
-function publicText(max: number) {
+// Python str.strip uses Unicode whitespace, including some controls rejected below.
+const strip = (value: string) =>
+  value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+
+function publicText(max: number, trim = false) {
   return z
     .string()
+    .refine((value) => strip(value).length > 0, "Enter a nonblank value.")
     .refine(
-      (value) =>
-        value.trim().length > 0 &&
-        Array.from(value).length <= max &&
-        !/[\p{Cc}@]|https?:\/\/|(?:\p{Nd}[ .()+-]*){8}/u.test(value),
+      (value) => !/[\p{Cc}@]|https?:\/\/|(?:\p{Nd}[ .()+-]*){8}/u.test(value),
+      "Use public hiring criteria without contacts, URLs or control characters.",
+    )
+    .transform((value) => (trim ? strip(value) : value))
+    .refine(
+      (value) => Array.from(value).length <= max,
+      `Use at most ${max} characters.`,
     );
 }
 
@@ -45,7 +53,7 @@ export const hiringRequestSchema = z
     required_skills: skills.optional(),
     currency: currency.optional(),
     target: z.int().min(1).max(300).optional(),
-    review_plan: z.boolean().optional(),
+    review_plan: z.literal(false).optional(),
   })
   .refine((request) =>
     Boolean(request.request_text || request.role || request.location),
@@ -95,6 +103,55 @@ const clarificationSchema = z.strictObject({
   ),
   expires_at: z.string().nullable(),
 });
+
+export type Clarification = z.infer<typeof clarificationSchema>;
+
+const answer = publicText(240, true);
+const selectionSchema = z.strictObject({
+  option: answer,
+  text: answer.nullish(),
+});
+
+function answerFor(options: string[]) {
+  return z.union([answer, selectionSchema]).superRefine((value, ctx) => {
+    const selection = typeof value === "string" ? null : value;
+    if (selection && !options.includes(selection.option)) {
+      ctx.addIssue({ code: "custom", message: "Unknown option." });
+      return;
+    }
+    if (selection && selection.option !== "Other" && selection.text != null) {
+      ctx.addIssue({ code: "custom", message: "Custom text requires Other." });
+      return;
+    }
+    const text =
+      typeof value === "string"
+        ? value
+        : value.option === "Other"
+          ? value.text
+          : value.option;
+    if (!text || text.toLowerCase() === "other") {
+      ctx.addIssue({
+        code: "custom",
+        message: "Provide a custom answer for Other.",
+      });
+    }
+  });
+}
+
+export function clarificationResponseSchema(pause: Clarification) {
+  const fields = Object.fromEntries(
+    pause.questions.map(({ id, options }) => [id, answerFor(options)]),
+  );
+  return z.strictObject({
+    kind: z.literal("clarification"),
+    pause_id: z.literal(pause.pause_id),
+    answers: z.strictObject(fields),
+  });
+}
+
+export type ClarificationResponse = z.infer<
+  ReturnType<typeof clarificationResponseSchema>
+>;
 
 const positive = z.int().positive();
 const count = z.int().nonnegative();
@@ -186,8 +243,10 @@ export const activitySchema = z.discriminatedUnion("kind", [
 ]);
 
 const datetime = z.iso.datetime({ offset: true, local: true });
+export const runIdSchema = z.guid().toLowerCase();
+
 export const runViewSchema = z.object({
-  id: z.guid(),
+  id: runIdSchema,
   status: z.enum([
     "queued",
     "running",
