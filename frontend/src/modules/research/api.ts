@@ -1,4 +1,8 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  replaceEqualDeep,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { z } from "zod";
 import { apiRequest } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -18,16 +22,22 @@ function runSchemaFor(id: string) {
   return runViewSchema.refine((run) => run.id === id);
 }
 
-export function runQueryOptions(id: string) {
+export function runQueryOptions(id: string, streaming = false) {
   const runId = runIdSchema.parse(id);
 
   return queryOptions<RunView, ApiError>({
     queryKey: researchKeys.run(runId),
     staleTime: 0,
     refetchInterval({ state }) {
-      if (state.error) return false;
+      if (streaming || state.error) return false;
       const status = state.data?.status;
       return status === "queued" || status === "running" ? 1500 : false;
+    },
+    // Compare at commit time, including reads that started before an SSE update.
+    structuralSharing(previous, next) {
+      const current = previous as RunView | undefined;
+      const merged = mergeRun(current, next as RunView);
+      return merged === current ? current : replaceEqualDeep(previous, merged);
     },
     queryFn: async ({ signal }) => {
       const response = await apiRequest(`/runs/${runId}`, runSchemaFor(runId), {
@@ -69,11 +79,8 @@ export async function resumeResearch(
   return response.data;
 }
 
-function latestSequence(run: RunView) {
-  return run.activities.reduce(
-    (max, activity) => Math.max(max, activity.sequence),
-    0,
-  );
+export function latestSequence(run: RunView) {
+  return run.activities.at(-1)?.sequence ?? 0;
 }
 
 function compareTimestamps(a: string, b: string) {
@@ -89,20 +96,35 @@ function compareTimestamps(a: string, b: string) {
   return subA - subB;
 }
 
-function isNewerRun(current: RunView, incoming: RunView) {
+function mergeRun(current: RunView | undefined, incoming: RunView): RunView {
+  if (!current) return incoming;
   const currentSeq = latestSequence(current);
   const incomingSeq = latestSequence(incoming);
-  if (currentSeq !== incomingSeq) return currentSeq > incomingSeq;
-  return compareTimestamps(current.updated_at, incoming.updated_at) > 0;
+  const time = compareTimestamps(current.updated_at, incoming.updated_at);
+
+  if (currentSeq > incomingSeq) {
+    // REST can carry newer authoritative status/stage/scope while SSE only advanced activities.
+    if (time < 0) return { ...incoming, activities: current.activities };
+    return current;
+  }
+  if (currentSeq === incomingSeq) {
+    if (time > 0) return current;
+    if (
+      time === 0 &&
+      ((current.status === "running" && incoming.status === "queued") ||
+        (current.status !== "queued" &&
+          current.status !== "running" &&
+          current.status !== incoming.status))
+    ) {
+      return current;
+    }
+  }
+  return incoming;
 }
 
 export async function synchronizeRun(client: QueryClient, run: RunView) {
   const queryKey = researchKeys.run(run.id);
   await client.cancelQueries({ queryKey, exact: true });
-  client.setQueryData<RunView>(queryKey, (current) => {
-    // A status read may already have observed a later step during a replay.
-    if (current && isNewerRun(current, run)) return current;
-    return run;
-  });
+  client.setQueryData<RunView>(queryKey, (current) => mergeRun(current, run));
   await client.invalidateQueries({ queryKey, exact: true });
 }

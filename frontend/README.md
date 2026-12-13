@@ -1,6 +1,6 @@
 # Talent Market Scout frontend
 
-Feature 07.2 adds headless creation, status and clarification workflows. The starter page is unchanged. Open `/research/<run UUID>` to load a minimal status page for an existing run.
+Feature 07.3 adds read-only AG-UI observation to the headless creation, status and clarification workflows. The starter page is unchanged. Open `/research/<run UUID>` to load a minimal status page for an existing run.
 
 ## Local setup
 
@@ -52,7 +52,7 @@ The handler sets bearer authorization, forwards only selected headers and never 
 
 ## REST integration
 
-Use `apiRequest` with paths relative to `/api/v1` and a Zod response schema. It returns data, status and headers. Use `format: "text"` with `z.string()` for Markdown and `z.void()` for 204. HTTP failures retain the FastAPI error envelope when present. Network and malformed-response errors have distinct kinds. Abort signals propagate through the client. SSE consumers will use the stream route directly in a later phase.
+Use `apiRequest` with paths relative to `/api/v1` and a Zod response schema. It returns data, status and headers. Use `format: "text"` with `z.string()` for Markdown and `z.void()` for 204. HTTP failures retain the FastAPI error envelope when present. Network and malformed-response errors have distinct kinds. Abort signals propagate through the client. The stream reader uses the same proxy directly to consume the response incrementally.
 
 Use `runQueryOptions(id)` for status reads. The provider creates a separate server client and reuses one browser client. Queries stay fresh for 30 seconds and inactive data expires after five minutes. Network errors and HTTP 408, 502, 503 and 504 get up to two retries. Mutations have automatic retries disabled.
 
@@ -82,9 +82,35 @@ Both mutation hooks expose `status`, `isIdle`, `isPending`, `isSuccess`, `isErro
 
 ### Status and cache behavior
 
-Run queries override the normal stale time to revalidate on mount. They poll queued and running investigations every 1.5 seconds in the foreground. Polling stops during clarification, on completion or failure, and after read retries are exhausted. A 404 covers missing, expired and inaccessible runs. Use the query's `refetch()` to retry manually.
+Run queries override the normal stale time to revalidate on mount. While connecting or recovering, they poll queued and running investigations every 1.5 seconds in the foreground. A validated stream state disables interval polling. Polling stops during clarification, on completion or failure, and after read retries are exhausted. A 404 covers missing, expired and inaccessible runs. Use the query's `refetch()` to retry manually.
 
-Successful mutations cancel older reads, seed the exact run key and invalidate it for reconciliation. A newer cached snapshot takes precedence over an older replay. An accepted resume restarts polling when the run is active. Use the query as the current run state. Mutation data records the individual response.
+Successful mutations cancel older reads, seed the exact run key and invalidate it for reconciliation. A newer cached snapshot takes precedence over an older replay. An accepted resume restarts observation when the run is active. Use the query as the current run state. Mutation data records the individual response.
+
+## Read-only observation
+
+Mount `useResearch(id: string)` as before. It returns the existing TanStack Query result for `RunView`. Read `data.activities` in sequence order and use `data.status` and `data.pause` for clarification. Only an explicit submission through `useResumeResearch(id)` sends answers. Opening, retrying and closing observation never send a POST.
+
+| File under `src/modules/research/` | Responsibility                                                                                                    |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `hooks/use-research.ts`            | Subscribe to connection health with React and configure the existing run query.                                   |
+| `stream/observe.ts`                | Share one connection per QueryClient and investigation, replace activities, invalidate status, retry and dispose. |
+| `stream/transport.ts`              | GET `/api/v1/runs/{id}/stream`, validate HTTP and SSE, decode UTF-8 incrementally and cancel idle reads.          |
+| `stream/protocol.ts`               | Validate native AG-UI envelopes, research payloads, thread, execution and interrupt identity.                     |
+| `schemas.ts`, `api.ts`             | Share activity validation and guard cache commits from late REST responses and mutation replays.                  |
+
+### Why Fetch and AG-UI
+
+[TanStack AI's SSE adapter](https://tanstack.com/ai/latest/docs/transports/sse) supports GET through `joinRun` with run and offset parameters. Its automatic replay uses SSE IDs and the original POST. Our endpoint sends current snapshots, has no cursor, and assigns an execution ID inside `RUN_STARTED`. Creation and clarification already have separate REST contracts. A custom adapter could translate events, but [ChatClient](https://tanstack.com/ai/latest/docs/api/ai-client) would also maintain messages and run state.
+
+Fetch with [eventsource-parser](https://github.com/rexxars/eventsource-parser) 4.1.3 handles streaming and exposes heartbeat comments. The parser requires Node 22.12 or newer for Node use. [AG-UI](https://docs.ag-ui.com/concepts/events) 1.0 envelopes are checked with `EventSchema` from `@ag-ui/core/schemas` 1.0.5, compatible with the existing Zod 4 dependency. [TanStack Query cancellation](https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation) and exact-key invalidation keep the run cache authoritative.
+
+### Ordering and recovery
+
+- Seed from REST. `ACTIVITY_SNAPSHOT` replaces the retained list when its last sequence advances. The server retains at most 128 entries and may evict intermediate details. Gaps are valid. Never append duplicates or fill gaps. The cache compares the latest sequence before REST timestamps, including sub-millisecond precision.
+- `STATE_SNAPSHOT` carries no revision. A changed active status or stage triggers a full status read. `CUSTOM` confirms the state. REST-only fields and timestamps remain unchanged until REST responds. This costs a read on transitions and can briefly show newer activities alongside the previous stage.
+- `RUN_FINISHED` with an interrupt must match the clarification pause. Success must follow completion. Both outcomes and `RUN_ERROR` trigger REST reconciliation. Only REST can establish a failed investigation. Accepted answers advance the retained `answers_accepted` sequence, so observation can switch executions even if React skips rendering the pause.
+- The backend sends idle heartbeats every 15 seconds. After 35 seconds without a valid event or heartbeat, abort the reader. Retry dropped, invalid or idle streams after 1, 2 and 4 seconds while the query remains active. After that, use foreground polling for the rest of the mounted execution. Remounting or resuming permits a new connection. Tabs do not share streams.
+- Unmounting the last subscriber cancels the request and retry timer. Paused and terminal runs need no open connection. A resume from another tab becomes visible on REST revalidation. See the [backend timeline contract](../backend/README.md#persistent-activity-timeline).
 
 ## Checks
 
@@ -96,4 +122,4 @@ bun run typecheck
 bun run build
 ```
 
-The tests mock fetch. The existing font setup needs access to Google Fonts on a fresh build.
+The tests mock fetch. `tests/stream.test.js` passes fragmented upstream events through the Next.js GET handler and exercises cache races, cleanup and recovery with controlled timers. The existing font setup needs access to Google Fonts on a fresh build.

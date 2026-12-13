@@ -271,7 +271,17 @@ export const runViewSchema = z.object({
       retryable: z.boolean(),
     })
     .nullable(),
-  activities: z.array(activitySchema),
+  activities: z
+    .array(activitySchema)
+    .max(128)
+    .refine(
+      (entries) =>
+        entries.every(
+          (entry, index) =>
+            !index || entry.sequence > entries[index - 1].sequence,
+        ),
+      "Expected increasing activity sequences.",
+    ),
 });
 
 export type HiringRequest = z.infer<typeof hiringRequestSchema>;

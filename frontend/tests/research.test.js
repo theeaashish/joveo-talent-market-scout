@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { runQueryOptions, synchronizeRun } from "../src/modules/research/api";
 import { clarificationResponseSchema } from "../src/modules/research/schemas";
+import { useResearch } from "../src/modules/research/hooks/use-research";
 import { useResumeResearch } from "../src/modules/research/hooks/use-resume-research";
 import {
   id,
@@ -223,6 +224,7 @@ test("uncertain resume replays the original receipt even after a newer pause app
 
 test("stale or conflicting answers refresh only the active run without resubmitting", async () => {
   for (const code of ["STALE_PAUSE", "REPLY_CONFLICT"]) {
+    client.removeQueries({ queryKey: key, exact: true });
     client.setQueryData(key, paused);
     const observer = new QueryObserver(client, {
       ...options,
@@ -408,4 +410,22 @@ test("stale create callbacks remain blocked after success, KEY_CONFLICT and KEY_
     expect((await settled()).status).toBe("success");
     expect(fetch).toHaveBeenCalledTimes(2);
   }
+});
+
+test("useResearch exposes streaming health and polling fallback state", () => {
+  client.setQueryData(key, running);
+  const active = capture(() => useResearch(id));
+  expect(active.isStreaming).toBe(false);
+  expect(active.isPollingFallback).toBe(true);
+
+  client.setQueryData(key, {
+    ...running,
+    status: "completed",
+    stage: "finished",
+    result_kind: "brief",
+    updated_at: "2026-12-13T07:00:10Z",
+  });
+  const settledRun = capture(() => useResearch(id));
+  expect(settledRun.isStreaming).toBe(false);
+  expect(settledRun.isPollingFallback).toBe(false);
 });
