@@ -1,0 +1,242 @@
+from collections.abc import Mapping
+
+import pycountry
+
+from app.agent.questions import QUESTIONS, WORK_MODES, is_vague
+from app.agent.schemas.intake import (
+    CurrencyDecision,
+    Exchange,
+    ExtractedScope,
+    HiringRequest,
+    Issue,
+    ScopeDraft,
+    ScopeField,
+    Source,
+)
+from app.agent.state import AgentState
+
+
+def initial_fields(
+    request: HiringRequest, data: ExtractedScope, issues: dict[ScopeField, Issue]
+) -> tuple[ExtractedScope, dict[ScopeField, Source], dict[ScopeField, str | list[str] | None]]:
+    """Reconcile initial request fields against extracted prose and detect conflicts."""
+    sources: dict[ScopeField, Source] = {}
+    overrides: dict[ScopeField, str | list[str] | None] = {}
+    structured = {}
+
+    for field in QUESTIONS:
+        prose = getattr(data, field)
+
+        if prose is not None and not request.request_text:
+            raise ValueError("Prose supplied for structured-only input")
+
+        if (
+            field in ("role", "location")
+            and prose
+            and prose.casefold() not in (request.request_text or "").casefold()
+        ):
+            raise ValueError("Ungrounded role or location")
+
+        if field in request.model_fields_set:
+            sources[field] = "structured"
+            structured[field] = getattr(request, field)
+            if (prose is not None and prose != structured[field]) or field in data.prose_conflicts:
+                overrides[field] = prose
+        elif field in data.prose_conflicts:
+            issues[field] = Issue(field=field, reason="conflict")
+        elif prose is not None:
+            sources[field] = "prose"
+
+    for field in data.incompatible:
+        issues[field] = Issue(field=field, reason="conflict")
+
+    return data.model_copy(update=structured), sources, overrides
+
+
+def apply_answers(
+    previous: ScopeDraft,
+    exchange: Exchange,
+    data: ExtractedScope,
+    issues: dict[ScopeField, Issue],
+    sources: dict[ScopeField, Source],
+) -> ExtractedScope:
+    """Apply validated clarification answers to the prior scope without drifting fixed fields."""
+    # Only a question's own answer can replace that field. Model drift elsewhere
+    # must not erase constraints, including explicit "any" and empty skill lists.
+    values = previous.model_dump(include=set(QUESTIONS))
+    values["currency"] = previous.currency_decision.requested
+    resolved = set()
+    asked = {question.field for question in exchange.questions}
+    conflicts = asked.intersection(data.incompatible)
+
+    if set(data.incompatible).difference(issues) and not conflicts:
+        # A conflict with a fixed constraint requires revising the new answer.
+        conflicts = asked
+
+    for question in exchange.questions:
+        field = question.field
+        answer = exchange.answers[question.id]
+        value = getattr(data, field)
+
+        if field in conflicts or field in data.prose_conflicts:
+            issues[field] = Issue(field=field, reason="conflict")
+            continue
+
+        if is_vague(field, answer):
+            continue
+
+        if field == "work_mode" and answer in WORK_MODES:
+            value = WORK_MODES[answer]
+        elif field == "currency" and pycountry.currencies.get(alpha_3=answer.upper()):
+            value = answer.upper()
+        elif (
+            field == "location"
+            and previous.geography == "region"
+            and answer.casefold()
+            in {f"all of {previous.location}".casefold(), "the whole state", "statewide"}
+        ):
+            value = previous.location
+            values.update(locality=value, country=previous.country, geography="statewide")
+        elif field in ("role", "location") and value and value.casefold() not in answer.casefold():
+            raise ValueError("Ungrounded clarification")
+
+        if value is None:
+            continue
+
+        values[field] = value
+        resolved.add(field)
+        sources[field] = "clarification"
+        del issues[field]
+
+    if "location" not in resolved:
+        values.update(
+            country=previous.country,
+            locality=previous.location
+            if previous.geography in ("city", "statewide", "region")
+            else None,
+            geography=previous.geography,
+        )
+
+    if "role" not in resolved:
+        values.update(candidate_titles=previous.candidate_titles, ambiguous_role=False)
+
+    return data.model_copy(update=values)
+
+
+def resolve_location(
+    data: ExtractedScope, issues: dict[ScopeField, Issue]
+) -> tuple[str | None, str | None]:
+    """Normalize location and country codes and record missing, ambiguous, or region issues."""
+    place = (data.location or "").strip()
+    country = data.country
+    locality = (data.locality or "").strip()
+
+    if place.casefold() == "remote":
+        issues["location"] = Issue(field="location", reason="missing")
+
+    if locality and locality.casefold() not in place.casefold():
+        raise ValueError("Locality does not match effective location")
+
+    if locality.casefold() in {"bangalore", "bengaluru"}:
+        locality = "Bengaluru"
+        if country and country != "IN":
+            issues["location"] = Issue(field="location", reason="conflict")
+        else:
+            country = "IN"
+
+    if not place:
+        issues.setdefault("location", Issue(field="location", reason="missing"))
+    elif data.geography in ("ambiguous", "missing") or not country:
+        issues.setdefault("location", Issue(field="location", reason="ambiguous"))
+    elif data.geography == "region":
+        issues.setdefault("location", Issue(field="location", reason="region"))
+
+    if "location" in issues and issues["location"].reason != "region":
+        country = None
+
+    return locality or place or None, country
+
+
+def resolve_currency(
+    requested: str | None,
+    native: str | None,
+    saved: str | None,
+    issues: dict[ScopeField, Issue],
+    sources: dict[ScopeField, Source],
+) -> CurrencyDecision:
+    """Choose the effective currency from request, saved defaults, or market native currency."""
+    selected = requested or saved or native
+
+    if "currency" in issues:
+        selected = None
+    elif not requested:
+        sources.pop("currency", None)
+        if selected:
+            sources["currency"] = "memory" if saved else "native"
+
+    return CurrencyDecision(
+        requested=requested,
+        native=native,
+        selected=selected,
+        origin=sources.get("currency"),
+        mismatch=bool(selected and native and selected != native),
+    )
+
+
+def resolve(
+    state: AgentState, data: ExtractedScope, markets: Mapping[str, str | None]
+) -> tuple[ScopeDraft, list[Issue]]:
+    """Produce an updated ScopeDraft and ordered list of remaining unresolved issues."""
+    issues: dict[ScopeField, Issue] = {issue.field: issue for issue in state.get("issues", [])}
+    previous = state.get("scope")
+
+    if previous:
+        sources = previous.provenance.copy()
+        overrides = previous.overrides.copy()
+        exchange = state.get("exchanges", [])[-1]
+        data = apply_answers(previous, exchange, data, issues, sources)
+
+        for question in exchange.questions:
+            field = question.field
+            if field not in issues and previous.provenance.get(field) == "structured":
+                overrides.setdefault(field, getattr(state["request"], field))
+    else:
+        data, sources, overrides = initial_fields(state["request"], data, issues)
+
+    role = (data.role or "").strip()
+    if not role:
+        issues.setdefault("role", Issue(field="role", reason="missing"))
+    elif data.ambiguous_role or role.casefold() in {"engineer", "engineers"}:
+        issues.setdefault("role", Issue(field="role", reason="ambiguous"))
+
+    location, country = resolve_location(data, issues)
+    currency = resolve_currency(
+        data.currency,
+        markets.get(country) if country else None,
+        state["defaults"].currency,
+        issues,
+        sources,
+    )
+
+    sources.setdefault("work_mode", "default")
+    sources.setdefault("required_skills", "default")
+
+    unique: dict[str, str] = {}
+    for skill in data.required_skills or []:
+        unique.setdefault(skill.strip().casefold(), skill.strip())
+
+    scope = ScopeDraft(
+        role=role or None,
+        candidate_titles=[] if "role" in issues else data.candidate_titles,
+        location=location,
+        country=country,
+        geography=data.geography,
+        seniority=(data.seniority or "").strip() or None,
+        work_mode=data.work_mode or "any",
+        required_skills=list(unique.values()),
+        currency_decision=currency,
+        provenance=sources,
+        overrides=overrides,
+    )
+
+    return scope, [issues[key] for key in QUESTIONS if key in issues]

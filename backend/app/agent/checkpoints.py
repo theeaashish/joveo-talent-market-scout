@@ -1,0 +1,104 @@
+"""PostgreSQL checkpoint lifecycle. Package migrations run only during bootstrap."""
+
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from psycopg import AsyncConnection
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import DictRow, dict_row
+from sqlalchemy.engine import make_url
+
+from app.agent.schemas.intake import (
+    Exchange,
+    HiringRequest,
+    Issue,
+    PreferenceSnapshot,
+    Question,
+    RunProblem,
+    ScopeDraft,
+)
+from app.core.config import get_settings
+
+
+def checkpoint_dsn(database_url: str) -> str:
+    """Convert an asyncpg database URL into a psycopg checkpoint DSN with search_path."""
+    url = make_url(database_url)
+    if url.drivername != "postgresql+asyncpg" or not url.database:
+        raise ValueError("Expected an explicit PostgreSQL database")
+
+    tls = {}
+    for key, value in url.query.items():
+        if key == "ssl":
+            key = "sslmode"
+
+        if key not in {"sslmode", "sslrootcert", "sslcert", "sslkey"} or not isinstance(value, str):
+            raise ValueError("Unsupported checkpoint connection option")
+
+        if key in tls:
+            raise ValueError("Duplicate checkpoint connection option")
+
+        tls[key] = value
+
+    return make_conninfo(
+        host=url.host,
+        port=url.port,
+        user=url.username,
+        password=url.password,
+        dbname=url.database,
+        options="-c search_path=langgraph",
+        **tls,
+    )
+
+
+@asynccontextmanager
+async def open_checkpointer(
+    database_url: str, *, setup: bool = False
+) -> AsyncGenerator[AsyncPostgresSaver]:
+    """Open a PostgreSQL-backed LangGraph checkpointer in the langgraph schema."""
+    async with await AsyncConnection[DictRow].connect(
+        checkpoint_dsn(database_url), autocommit=True, prepare_threshold=0, row_factory=dict_row
+    ) as conn:
+        cursor = await conn.execute("SELECT current_database() AS name")
+        target = await cursor.fetchone()
+        if not target or target["name"] != make_url(database_url).database:
+            raise RuntimeError("Unexpected checkpoint database")
+
+        if setup:
+            await conn.execute("CREATE SCHEMA IF NOT EXISTS langgraph")
+            await conn.execute("REVOKE ALL ON SCHEMA langgraph FROM PUBLIC")
+
+        cursor = await conn.execute("SELECT current_schema() AS name")
+        row = await cursor.fetchone()
+        if not row or row["name"] != "langgraph":
+            raise RuntimeError("Missing checkpoint schema. Run make checkpoints first.")
+
+        serde = JsonPlusSerializer(
+            allowed_msgpack_modules=[
+                HiringRequest,
+                PreferenceSnapshot,
+                ScopeDraft,
+                Issue,
+                Question,
+                Exchange,
+                RunProblem,
+            ]
+        )
+        saver = AsyncPostgresSaver(conn, serde=serde)
+
+        if setup:
+            await saver.setup()
+
+        yield saver
+
+
+async def bootstrap(database_url: str) -> None:
+    """Initialize the langgraph schema and checkpoint tables for the target database."""
+    async with open_checkpointer(database_url, setup=True):
+        pass
+
+
+if __name__ == "__main__":
+    asyncio.run(bootstrap(get_settings().DATABASE_URL))

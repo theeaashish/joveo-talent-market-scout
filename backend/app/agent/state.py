@@ -1,6 +1,7 @@
 from typing import Literal, TypedDict
 
 from app.agent.schemas.intake import (
+    Exchange,
     HiringRequest,
     Issue,
     PreferenceSnapshot,
@@ -30,11 +31,14 @@ class Attempt(TypedDict):
 
 
 class AgentState(IntakeInput, total=False):
-    """Intake replaces assessment fields. Only terminal boundaries write route."""
+    """Intake replaces its assessment. Clarification appends one exchange per resume."""
 
     scope: ScopeDraft | None
     issues: list[Issue]
     questions: list[Question]
+    exchanges: list[Exchange]
+    expires_at: str | None
+    active_seconds: float
     problem: RunProblem | None
     intake_attempts: list[Attempt]
     prompt_version: str

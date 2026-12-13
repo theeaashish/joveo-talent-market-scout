@@ -8,6 +8,8 @@ from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
+    """Application settings loaded from environment variables and the .env file."""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -21,6 +23,7 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     DATABASE_URL: str = Field(repr=False)
     TEST_DATABASE_URL: str | None = Field(default=None, repr=False)
+    PAUSE_TTL_HOURS: int | None = Field(default=None, gt=0)
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
     DB_ECHO: bool = False
@@ -31,24 +34,31 @@ class Settings(BaseSettings):
     @field_validator("DATABASE_URL", "TEST_DATABASE_URL")
     @classmethod
     def validate_database_url(cls, value: str | None) -> str | None:
+        """Ensure configured database URLs use the postgresql+asyncpg driver."""
         if value is None:
             return None
+
         try:
             url = make_url(value)
         except (ArgumentError, ValueError):
             raise ValueError("Database URL must use postgresql+asyncpg://") from None
+
         if url.drivername != "postgresql+asyncpg":
             raise ValueError("Database URL must use postgresql+asyncpg://")
+
         return value
 
     @model_validator(mode="after")
     def validate_cors(self) -> Self:
+        """Reject wildcard CORS origins when credentialed requests are enabled."""
         if self.CORS_ALLOW_CREDENTIALS and "*" in self.CORS_ORIGINS:
             raise ValueError("CORS_ORIGINS must list explicit origins when credentials are allowed")
+
         return self
 
 
 @lru_cache
 def get_settings() -> Settings:
+    """Return the cached application Settings instance."""
     # BaseSettings loads required fields from the configured environment sources.
     return Settings.model_validate({})

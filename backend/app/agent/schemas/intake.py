@@ -2,7 +2,18 @@ import re
 from typing import Annotated, Literal, Self
 
 import pycountry
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 
 def public_text(value: str) -> str:
@@ -27,7 +38,7 @@ Currency = Annotated[str, AfterValidator(iso_currency)]
 Geography = Literal["city", "region", "statewide", "country", "ambiguous", "missing"]
 Mode = Literal["any", "remote", "hybrid", "on_site"]
 ScopeField = Literal["role", "location", "seniority", "work_mode", "required_skills", "currency"]
-Source = Literal["structured", "prose", "memory", "native", "default"]
+Source = Literal["clarification", "structured", "prose", "memory", "native", "default"]
 
 
 class Contract(BaseModel):
@@ -49,13 +60,21 @@ class HiringRequest(Contract):
     target: int = Field(default=100, ge=1, le=300)
     review_plan: bool = False
 
+    @model_serializer(mode="wrap")
+    def serialize_supplied(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Serialize only explicitly supplied fields so omitted fields stay unset on replay."""
+        # LangGraph checkpoints model_dump(). Omitted fields must stay absent on replay.
+        return {k: v for k, v in handler(self).items() if k in self.model_fields_set}
+
     @model_validator(mode="after")
     def check_presence(self) -> Self:
         """Reject explicit null fields and require at least one core request identifier."""
         if any(getattr(self, key) is None for key in self.model_fields_set):
             raise ValueError("Omit absent fields instead of sending null")
+
         if not (self.request_text or self.role or self.location):
             raise ValueError("Provide request_text, role or location")
+
         return self
 
 
@@ -63,6 +82,13 @@ class PreferenceSnapshot(Contract):
     """Saved user preference defaults applied when request fields are omitted."""
 
     currency: Currency | None = None
+
+
+class Suggestions(Contract):
+    """Model-proposed candidate options for an unresolved scope field."""
+
+    field: ScopeField
+    options: list[Name] = Field(max_length=4)
 
 
 class ExtractedScope(Contract):
@@ -82,6 +108,19 @@ class ExtractedScope(Contract):
     ambiguous_role: bool
     incompatible: list[ScopeField]
     candidate_titles: list[Name] = Field(max_length=2)
+    suggestions: list[Suggestions] = Field(default_factory=list, max_length=6)
+
+    @field_validator("suggestions", mode="wrap")
+    @classmethod
+    def optional_suggestions(
+        cls, value: object, handler: ValidatorFunctionWrapHandler
+    ) -> list[Suggestions]:
+        """Ignore malformed suggestion items instead of failing the full scope validation."""
+        # Bad examples alone should never spend a correction call.
+        try:
+            return handler(value)
+        except ValidationError:
+            return []
 
     @model_validator(mode="after")
     def check_market(self) -> Self:
@@ -91,10 +130,13 @@ class ExtractedScope(Contract):
             or not pycountry.countries.get(alpha_2=self.country)
         ):
             raise ValueError("Invalid ISO country")
+
         if self.geography in ("city", "region", "statewide") and not self.locality:
             raise ValueError("Missing locality")
+
         if self.geography in ("missing", "country") and self.locality:
             raise ValueError("Unexpected locality")
+
         return self
 
 
@@ -111,6 +153,15 @@ class Question(Contract):
     id: str
     field: ScopeField
     text: str
+    options: list[str]
+
+
+class Exchange(Contract):
+    """Completed clarification round pairing asked questions with validated answers."""
+
+    pause_id: str
+    questions: list[Question]
+    answers: dict[str, str]
 
 
 class CurrencyDecision(Contract):
@@ -142,6 +193,6 @@ class ScopeDraft(Contract):
 class RunProblem(Contract):
     """Terminal error descriptor explaining why intake could not proceed."""
 
-    code: Literal["UNSUPPORTED_MARKET", "MODEL_UNAVAILABLE"]
+    code: Literal["UNSUPPORTED_MARKET", "MODEL_UNAVAILABLE", "NEEDS_REVISION", "BUDGET_EXHAUSTED"]
     message: str
     recovery: str

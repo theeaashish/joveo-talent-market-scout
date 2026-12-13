@@ -2,7 +2,7 @@
 
 UV := uv run --locked
 
-.PHONY: help install db up down dev migrate upgrade downgrade migrate-check lint lint-fix format format-check typecheck test test-cov check clean
+.PHONY: checkpoints help install db up down dev migrate upgrade downgrade migrate-check lint lint-fix format format-check typecheck test test-cov check clean
 
 help: ## List available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,6 +31,9 @@ migrate: export MIGRATION_MESSAGE := $(value msg)
 migrate: ## Generate a migration with msg="description"
 	@if [ -z "$${MIGRATION_MESSAGE}" ]; then printf '%s\n' 'Usage: make migrate msg="description"' >&2; exit 2; fi
 	$(UV) alembic revision --autogenerate --message="$${MIGRATION_MESSAGE}"
+
+checkpoints: ## Bootstrap the LangGraph checkpoint schema after migrations
+	$(UV) python -m app.agent.checkpoints
 
 upgrade: ## Apply migrations through head
 	$(UV) alembic upgrade head

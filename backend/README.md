@@ -2,7 +2,7 @@
 
 The backend service for the Research Agent. It provides the API, persistence, and operational foundation for research workflows: accepting research requests, storing research runs and their findings, and serving results to the frontend.
 
-The repository is currently at the infrastructure stage. Operational endpoints and cross-cutting concerns are in place; research domain endpoints will be added under `/api/v1` using the conventions below.
+The intake graph runs independently of FastAPI. It can stop for clarification and resume from PostgreSQL. The API currently exposes operational endpoints only.
 
 ## Stack
 
@@ -46,14 +46,54 @@ If host port `5432` is in use, set `POSTGRES_HOST_PORT` and update the port in b
 
 Research endpoints are not implemented yet. Register versioned routers in `app/api/router.py`; they are mounted under `/api/v1`.
 
-## Research agent foundation
+## Persistent intake and clarification
 
-The infrastructure is intentionally domain-free so the research agent can be built on it without rework. The next layers are:
+Run `make upgrade` followed by `make checkpoints` before opening a persistent graph. The second command creates the restricted `langgraph` schema and applies the saver package migrations. It is safe to repeat after upgrades. Alembic owns the application schema separately. Set a positive `PAUSE_TTL_HOURS` in your environment. The example file uses 24 hours for local testing.
 
-- Research run and report models exposed under `/api/v1`
-- Background execution for long-running research so request handling stays responsive
-- Provider clients for the search and language-model services the agent uses
-- Authentication, rate limiting, and cost controls before the API is exposed publicly
+Use the async entry points in `app.agent.graph` with a validated `IntakeInput`, an injected extractor, and a mapping from supported country codes to verified native currencies. The initial run ID becomes the thread ID.
+
+```python
+from app.agent.graph import open_graph, pending_clarification, resume, start
+from app.core.config import get_settings
+
+async with open_graph(get_settings(), extract, markets=markets) as graph:
+    snapshot = await start(graph, initial)
+    pause = pending_clarification(snapshot)
+```
+
+A clear scope finishes at the `plan` boundary. A terminal problem finishes at `stop`. A pause contains a token, expiry, and one or two questions with no preselected answers. Keep the thread ID. After a restart, reopen the graph with the same database and market configuration and read the saved pause without sending the input again.
+
+```python
+async with open_graph(get_settings(), extract, markets=markets) as graph:
+    snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
+    pause = pending_clarification(snapshot)
+    if pause:
+        result = await resume(
+            graph,
+            thread_id,
+            {
+                "kind": "clarification",
+                "pause_id": pause.pause_id,
+                "answers": answers,
+            },
+        )
+        follow_up = pending_clarification(result)
+```
+
+Supply exactly the displayed question IDs. For example, if the first question offers Civil engineer and the second asks for a location, a user might submit the following answers.
+
+```json
+{
+  "q1": {"option": "Civil engineer"},
+  "q2": {"option": "Other", "text": "Austin, Texas, US"}
+}
+```
+
+Plain answer strings are also accepted. Each answer must contain 1–240 characters after trimming. Use `resume` so validation happens before LangGraph writes a command. Invalid submissions leave the same pause available. Each accepted round triggers one new assessment, subject to the existing bounded retry policy. At most two rounds and three total questions are allowed. If the remaining questions cannot cover the unresolved fields, the graph stops with `NEEDS_REVISION`.
+
+Serialize calls for each thread. Idle time counts only toward the saved pause expiry. Expired pauses are rejected on inspection and resume. Physical cleanup and concurrent request coordination belong to the later application lifecycle. Run `uv run --locked pytest tests/test_clarification.py` to exercise the graph offline with scripted model turns and a fresh-process PostgreSQL restart test.
+
+## Application database
 
 Use `app.db.base.Base` for mapped classes and import each class in `app/db/models/__init__.py` so Alembic can discover it. Use `get_db` for an async session and commit writes explicitly where the unit of work completes.
 
@@ -68,6 +108,7 @@ The API accepts an incoming `X-Request-ID` of 1–128 ASCII letters, digits, per
 | Path | Purpose |
 | --- | --- |
 | `app/main.py` | Application factory, lifespan, and middleware wiring. |
+| `app/agent/` | Intake, scope resolution, clarification, graph and checkpoint lifecycle. |
 | `app/api/` | Operational health routes and the versioned API router. |
 | `app/core/` | Settings, logging, error envelope, and ASGI middleware. |
 | `app/db/` | Async engine, session dependency, declarative base, and models. |
