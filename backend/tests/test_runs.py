@@ -225,8 +225,12 @@ async def test_report_and_evidence_across_restart(server, count, monkeypatch):
         if count == 5:
             assert float(data["metrics"]["median"]) == 70000 and run["warnings"]
             assert len(data["run_notes"]["attempts"]) == 3
+            widened = [a["payload"] for a in run["activities"] if a["kind"] == "search_broadened"]
+            assert [p["days"] for p in widened] == [45, 60]
+            assert all(p["eligible"] == 5 and p["reason"] == "below_target" for p in widened)
 
     async with launch() as (client, _):
+        assert (await client.get(path)).json()["activities"] == run["activities"]
         assert (await client.get(path + "/result")).json() == data
 
         md = await client.get(path + "/result?format=markdown")
@@ -388,6 +392,8 @@ async def test_database_failure_and_recovery(server, test_engine, phase):
 
         path = response.headers["Location"]
         await asyncio.wait_for(app.state.worker, 5)
+        pending = (await client.get(path)).json()["activities"]
+        assert not {"completed", "clarification_requested"} & {a["kind"] for a in pending}
 
         assert (await client.get("/health/ready")).status_code == 503
         assert (await client.get(path)).json()["status"] == "running"
@@ -401,6 +407,8 @@ async def test_database_failure_and_recovery(server, test_engine, phase):
     async with launch() as (client, _):
         failed = await wait_for(client, path, "failed")
         assert failed["problem"]["code"] == "EXECUTION_INTERRUPTED"
+        assert failed["activities"][:-1] == pending
+        assert failed["activities"][-1]["payload"] == {"code": "EXECUTION_INTERRUPTED"}
         assert jobs.page.await_count == calls
         extract.assert_awaited_once()
 

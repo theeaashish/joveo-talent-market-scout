@@ -6,6 +6,7 @@ from time import monotonic
 from uuid import UUID, uuid5
 
 from ag_ui.core import (
+    ActivitySnapshotEvent,
     CustomEvent,
     Interrupt,
     RunErrorEvent,
@@ -29,12 +30,13 @@ POLL_SECONDS = 0.5
 HEARTBEAT_SECONDS = 15
 
 
-async def snapshot(sessions: Sessions, owner: str, run_id: UUID) -> tuple[str, dict]:
+async def snapshot(sessions: Sessions, owner: str, run_id: UUID) -> tuple[str, dict, list[dict]]:
     """Read the latest owned run state and compute its execution ID for SSE streaming."""
     async with sessions() as db:
         row = (
             await db.execute(
                 select(
+                    Run.activities,
                     Run.status,
                     Run.stage,
                     Run.result_kind,
@@ -56,13 +58,17 @@ async def snapshot(sessions: Sessions, owner: str, run_id: UUID) -> tuple[str, d
     # A resume starts a new execution within the same research thread.
     execution = str(uuid5(run_id, row.queued_at.isoformat()))
 
-    return execution, dict(
-        id=str(run_id),
-        status=row.status,
-        stage=row.stage,
-        result_kind=row.result_kind,
-        clarification=row.clarification,
-        error_code=row.code,
+    return (
+        execution,
+        dict(
+            id=str(run_id),
+            status=row.status,
+            stage=row.stage,
+            result_kind=row.result_kind,
+            clarification=row.clarification,
+            error_code=row.code,
+        ),
+        row.activities,
     )
 
 
@@ -94,7 +100,7 @@ async def observe(request: Request, owner: str, run_id: UUID) -> StreamingRespon
     """Stream AG-UI state snapshots and lifecycle events over SSE for an owned run."""
     sessions: Sessions = request.app.state.db_session_factory
     # Resolve ownership before committing HTTP 200 and switching to event errors.
-    execution, initial = await snapshot(sessions, owner, run_id)
+    execution, initial, initial_history = await snapshot(sessions, owner, run_id)
     encode = EventEncoder().encode
     thread = str(run_id)
 
@@ -103,10 +109,24 @@ async def observe(request: Request, owner: str, run_id: UUID) -> StreamingRespon
         yield encode(RunStartedEvent(thread_id=thread, run_id=execution))
 
         state = initial
+        history = initial_history
+        last_history = None
         previous = None
         last_send = monotonic()
 
         while True:
+            if history != last_history:
+                yield encode(
+                    ActivitySnapshotEvent(
+                        message_id=f"research-activity-{thread}",
+                        activity_type="research.timeline",
+                        content={"activities": history},
+                        replace=True,
+                    )
+                )
+                last_history = history
+                last_send = monotonic()
+
             if state != previous:
                 yield encode(StateSnapshotEvent(snapshot=state))
 
@@ -138,7 +158,7 @@ async def observe(request: Request, owner: str, run_id: UUID) -> StreamingRespon
                 return
 
             try:
-                current, state = await snapshot(sessions, owner, run_id)
+                current, state, history = await snapshot(sessions, owner, run_id)
             except Exception:
                 yield encode(RunErrorEvent(code="STREAM_UNAVAILABLE", message="Check run status."))
                 return

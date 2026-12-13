@@ -9,6 +9,7 @@ from time import monotonic
 
 from langchain_core.tools import tool
 
+from app.agent.activity import emit
 from app.agent.evidence import Ledger, digest, identities
 from app.agent.schemas.search import (
     FetchResult,
@@ -80,8 +81,10 @@ async def request_page(
         if remaining <= 0:
             return None
 
+        await emit("fetch_retry" if attempt else "fetch_started", days=choice.days, page=page)
+
         try:
-            async with asyncio.timeout(min(10, remaining)):
+            async with asyncio.timeout(min(10, deadline - monotonic())):
                 return await provider.page(choice, page, size, allowance)
         except TimeoutError:
             error = JobsError("timeout", transient=True)
@@ -99,6 +102,15 @@ async def request_page(
 
         if monotonic() + delay >= deadline:
             return None
+
+        if delay > 0:
+            await emit(
+                "fetch_wait",
+                days=choice.days,
+                page=page,
+                seconds=delay,
+                reason="rate_limit" if error.code == "rate_limit" else "transient",
+            )
 
         await sleep(delay)
 
@@ -198,6 +210,16 @@ async def collect(
             break
 
         record = inspect_page(ledger, response, index, cursor, failures)
+
+        await emit(
+            "page_filtered",
+            days=choice.days,
+            page=cursor,
+            raw=record.raw,
+            duplicates=record.duplicates,
+            eligible=len(ledger.eligible),
+        )
+
         pages.append(record)
         requests += record.requests
         rows_left -= record.raw - record.skipped
@@ -225,6 +247,9 @@ async def collect(
         if zeros == 2:
             outcome = "zeros"
             break
+
+    if outcome == "failure":
+        await emit("fetch_failed", days=choice.days, page=pages[-1].page)
 
     attempt = SearchAttempt(
         round_index=index,

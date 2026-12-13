@@ -15,6 +15,10 @@ class ResearchRun(TimestampMixin, Base):
     __mapper_args__ = {"eager_defaults": True}
     __table_args__ = (
         UniqueConstraint("owner_id", "create_key"),
+        CheckConstraint(
+            "jsonb_array_length(activities) <= 128 AND octet_length(activities::text) <= 65536",
+            name="bounded_activities",
+        ),
         Index(None, "owner_id", "created_at", "id"),
         Index(None, "status", "queued_at", "id"),
         CheckConstraint(
@@ -45,6 +49,7 @@ class ResearchRun(TimestampMixin, Base):
     resolved_scope: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     problem: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     result_kind: Mapped[str | None]
+    activities: Mapped[list[dict]] = mapped_column(JSONB, server_default="[]")
     usage: Mapped[list] = mapped_column(JSONB, default=list)
     warnings: Mapped[list] = mapped_column(JSONB, default=list)
     checkpoint_pending: Mapped[bool] = mapped_column(server_default="true")

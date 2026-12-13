@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.agent.activity import emit
 from app.agent.schemas.intake import Contract
 from app.providers.llm.gemini import FALLBACK, PRIMARY, QuotaExceeded, Unavailable, usage_metadata
 
@@ -87,7 +88,9 @@ class Limiter:
         """Return the current calendar date in the provider's Pacific Time reset zone."""
         return datetime.now(ZoneInfo("America/Los_Angeles")).date()
 
-    async def reserve(self, tokens: int, deadline: float) -> Reservation | None:
+    async def reserve(
+        self, tokens: int, deadline: float, *, call: int | None = None
+    ) -> Reservation | None:
         """Wait for and reserve quota capacity before deadline, or return None if impossible."""
         if not 0 < tokens <= min(self.limits.input_limit, self.limits.tpm):
             return None
@@ -123,7 +126,10 @@ class Limiter:
 
                     return entry
 
-            await self.sleep(ready - now)
+            if call is not None:
+                await emit("quota_wait", call=call, seconds=ready - now)
+
+            await self.sleep(max(0, ready - self.clock()))
 
 
 @lru_cache(maxsize=1)
@@ -180,11 +186,15 @@ class Budget:
 
             started = self.limiter.clock()
             deadline = started + (self.deadline - self.now())
-            entry = await self.limiter.reserve(tokens, deadline)
+            call = len(self.calls) + 1
+            entry = await self.limiter.reserve(tokens, deadline, call=call)
 
             if entry is None:
                 self.exhausted = True
                 return None
+
+            if index:
+                await emit("model_retry", call=call)
 
             metadata: dict[str, int] = {}
             token = usage_metadata.set(metadata)
@@ -229,6 +239,8 @@ class Budget:
 
             if outcome == "valid":
                 return result
+
+            await emit("model_attempt_failed", call=call, reason=outcome)
 
             if outcome == "unavailable" or index:
                 break

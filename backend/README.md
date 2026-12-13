@@ -115,11 +115,72 @@ Only explicit preference operations write to the owner’s LangGraph Store recor
 
 History uses descending creation time and UUID. Evidence uses ascending evidence ID. Both cursors authenticate the position, owner, resource, filters and sort using HMAC-SHA256. Treat tokens as opaque. Changing page size is allowed. Invalid or mismatched tokens return 422. Key rotation invalidates outstanding cursors.
 
-The [AG-UI lifecycle](https://docs.ag-ui.com/concepts/events) starts with `RUN_STARTED`. The research ID is the thread ID. Each accepted resume gets a new execution ID. Each connection receives a current `STATE_SNAPSHOT` and a `CUSTOM` event named `research.<status>`, repeated on observed changes. Stages are `intake`, `plan`, `search`, `analysis`, `report` and `finished`. The observer checks committed rows every 500 ms. Short transitions may coalesce. Idle connections receive SSE comment heartbeats every 15 seconds. There is no event log or replay.
+The [AG-UI lifecycle](https://docs.ag-ui.com/concepts/events) starts with `RUN_STARTED`. The research ID is the thread ID. Each accepted resume gets a new execution ID. Each connection receives a current `STATE_SNAPSHOT` and a `CUSTOM` event named `research.<status>`, repeated on observed changes. Stages are `intake`, `plan`, `search`, `analysis`, `report` and `finished`. The observer checks committed rows every 500 ms. Short transitions may coalesce. Idle connections receive SSE comment heartbeats every 15 seconds. Activity changes also trigger a snapshot independently of stage changes.
 
 - On clarification, the snapshot includes the public questions. `RUN_FINISHED` carries an interrupt outcome with the pause ID. Submit answers to the REST resume endpoint.
 - On completion, `RUN_FINISHED` carries a success outcome. Read the report from the result endpoint.
 - On failure, `RUN_ERROR` closes the stream. Check REST status to distinguish research failure from a lost observation. Disconnects leave execution alone.
+
+### Persistent activity timeline
+
+Read `activities` from `GET /api/v1/runs/{id}` to reopen an investigation. Create and resume return the same run view. History summaries omit this field. The owner and expiry checks apply to both the status and stream endpoints. Cleanup removes activities with the run. Rows predating migration `b381cc24a611` start with an empty array. The server never reconstructs activity from private checkpoints.
+
+On every connection the server sends a full [AG-UI activity snapshot](https://docs.ag-ui.com/sdk/python/core/events) after `RUN_STARTED`, including when the list is empty. Replace the content for the stable message ID on each snapshot. For example, an intake in progress could produce this SSE frame.
+
+```text
+data: {"type":"ACTIVITY_SNAPSHOT","messageId":"research-activity-59acba18-b209-43e1-bb95-7517dca68c2c","activityType":"research.timeline","replace":true,"content":{"activities":[{"sequence":1,"timestamp":"2026-12-13T07:00:00Z","kind":"intake_started","payload":{"turn":1}}]}}
+
+```
+
+Order by positive `sequence` across all executions of a thread. The UTC timestamp records when the observation was appended. Payloads are closed objects. Counts are nonnegative integers. Turns, pages, model calls and batches start at one. Days are the local 30, 45 or 60 day eligibility window.
+
+| Kind | Payload fields and meaning |
+| --- | --- |
+| `intake_started` | `turn` for the current assessment |
+| `clarification_requested`, `answers_accepted` | `turn`, `questions` count. The state snapshot carries the questions. |
+| `scope_resolved` | Public `role`, `location`, two-letter `country`, `target` |
+| `planning_started`, `statistics_started`, `report_started`, `report_fallback` | Empty object. Statistics covers compensation, demand and skills. Fallback selects deterministic report ordering. |
+| `query_selected` | Validated tool arguments `query`, `country`, `where` (empty for national scope), `days` |
+| `search_broadened` | New `days`, `reason=below_target`, previous `eligible` count and locally `promoted` count. A new query is only reported if selected. |
+| `fetch_started`, `fetch_retry`, `fetch_failed` | `days`, `page`. A failed page may still leave usable earlier results. |
+| `fetch_wait` | `days`, `page`, planned `seconds`, `reason` of `rate_limit` or `transient` |
+| `page_filtered` | `days`, `page`, page `raw` and `duplicates`, cumulative unique relevant `eligible` |
+| `search_finished` | Cumulative `raw`, `duplicates`, `eligible` and search stop `reason` from the search contract |
+| `analysis_started` | `postings` and `batches` from the actual partition |
+| `batch_finished` | `batch`, validated `analysed`, `failed` and `skipped` counts for that batch |
+| `quota_wait` | Model `call` and first planned wait in `seconds` for that call |
+| `model_attempt_failed` | `call` and `reason` of `transient`, `unavailable` or `invalid_output` |
+| `model_retry` | New `call` after quota reservation |
+| `completed` | `result_kind` of `brief` or `no_evidence` |
+| `failed` | Public problem `code` |
+
+**Example journeys.** Each activity snapshot below contains the full retained prefix. Polls can combine several new entries. State changes also send the existing custom status event.
+
+```text
+Clear request
+RUN_STARTED → ACTIVITY_SNAPSHOT [] → STATE_SNAPSHOT → CUSTOM research.queued
+ACTIVITY_SNAPSHOT through query_selected → STATE_SNAPSHOT → CUSTOM research.running
+ACTIVITY_SNAPSHOT through page_filtered
+ACTIVITY_SNAPSHOT through batch_finished → STATE_SNAPSHOT → CUSTOM research.running
+ACTIVITY_SNAPSHOT through completed → STATE_SNAPSHOT → CUSTOM research.completed
+RUN_FINISHED (success)
+
+Ambiguous request
+RUN_STARTED → ACTIVITY_SNAPSHOT through intake_started → STATE_SNAPSHOT → CUSTOM research.running
+ACTIVITY_SNAPSHOT through clarification_requested → STATE_SNAPSHOT → CUSTOM research.awaiting_clarification
+RUN_FINISHED (interrupt)
+POST resume, then reconnect with the same research ID
+RUN_STARTED (new runId) → ACTIVITY_SNAPSHOT through answers_accepted → STATE_SNAPSHOT → CUSTOM research.queued
+ACTIVITY_SNAPSHOT through intake_started (turn 2) → STATE_SNAPSHOT → CUSTOM research.running
+… → ACTIVITY_SNAPSHOT through completed → STATE_SNAPSHOT → CUSTOM research.completed
+RUN_FINISHED (success)
+```
+
+**Storage and delivery.** The worker locks the matching running action for each short append. Pause, accepted reply, failure and completion entries share their respective state transactions. Completion also shares the report insert. A failed report transaction leaves no success entry. The replayable clarification node has no observer side effects. Duplicate kinds are suppressed by turn, window/page, batch or model call within the retained history. Serial batch numbers also suppress replay of evicted batches.
+
+PostgreSQL bounds `research_runs.activities` to 128 entries and 64 KiB of JSONB text. Public text fields are bounded to 120 characters. At capacity the oldest page, fetch start/retry/wait, batch or model detail is evicted first. Sequence gaps indicate truncation. Summary, clarification and lifecycle entries survive. The byte constraint guards against oversized writes. Changing payload bounds requires reviewing this limit.
+
+The [LangGraph streaming modes](https://docs.langchain.com/oss/python/langgraph/streaming) expose live updates. The awaited observer lets the worker commit inside long nodes before continuing with another provider call. It uses invocation-local context outside the saver and keeps synchronous checkpoint durability. No extra model calls are made. The cost is an additional short transaction per observation and full snapshot bandwidth. The read-only poller uses AG-UI 1.0.0 `ActivitySnapshotEvent` and `EventEncoder`. Polling can miss phase boundaries and the graph retains no public tool-call IDs or argument stream, so the adapter does not synthesize step pairs or tool calls. Reconnect for the latest snapshot. There is no SSE cursor or patch stream.
 
 ### Execution and recovery
 
@@ -315,6 +376,8 @@ The research module reuses the graph’s request, clarification and report contr
 | `app/main.py` | Application factory, lifespan, and middleware wiring. |
 | `app/modules/preferences/` | Explicit currency API and owner-scoped Store access. |
 | `app/modules/research/history.py`, `cursors.py` | Lightweight history and signed keyset pagination. |
+| `app/agent/activity.py` | Public discriminated payloads and asynchronous observer. |
+| `app/modules/research/activity.py` | Ordered append, replay suppression and truncation. |
 | `app/modules/research/stream.py`, `retention.py` | Read-only SSE projection and retryable cleanup. |
 | `app/modules/research/router.py` | Research HTTP endpoints and response mapping. |
 | `app/modules/research/schemas.py` | Public run views, problems, result and evidence queries, and evidence pages. |

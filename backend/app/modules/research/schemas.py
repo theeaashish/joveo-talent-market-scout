@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.agent.activity import Activity
 from app.agent.schemas.clarification import Clarification
 from app.agent.schemas.intake import HiringRequest, ScopeDraft
 
@@ -34,6 +35,7 @@ class RunView(BaseModel):
     result_kind: Literal["no_evidence", "brief"] | None
     warnings: list[str]
     problem: Problem | None
+    activities: list[Activity]
 
 
 class ResultQuery(BaseModel, extra="forbid"):

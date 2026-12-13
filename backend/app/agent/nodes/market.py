@@ -1,6 +1,7 @@
 """Serial orchestration. All external calls end before deterministic finalization."""
 
 from app.agent import report
+from app.agent.activity import emit
 from app.agent.analysis import analyse_batch, merge_rows
 from app.agent.metrics import calculate
 from app.agent.prompts import analysis
@@ -49,10 +50,18 @@ async def analyse(state: SearchState, generate: Generation, budget: Budget) -> d
         result = await analyse_batch(batch, state["plan"], assigned, generate, budget)
         outcomes[batch.batch_id] = result
 
+        await emit(
+            "batch_finished",
+            batch=len(outcomes),
+            analysed=len(result.rows),
+            failed=len(result.failed),
+            skipped=len(result.skipped),
+        )
+
     return dict(outcomes=outcomes, usage=budget.calls)
 
 
-def merge(state: SearchState) -> dict:
+async def merge(state: SearchState) -> dict:
     """Merge batch analysis outcomes and compute the deterministic FactSet."""
     ids = state["eligible_ids"]
     outcomes = state["outcomes"]
@@ -92,6 +101,7 @@ def merge(state: SearchState) -> dict:
             warnings.append("PARTIAL_ANALYSIS")
 
         posts = {eid: state["candidates"][eid] for eid in ids}
+        await emit("statistics_started")
         facts = calculate(state["plan"], posts, rows, warnings)
 
         return dict(facts=facts, warnings=warnings)
@@ -114,7 +124,9 @@ async def compose(state: SearchState, generate: Generation | None, budget: Budge
         )
 
     if not choice:
+        await emit("report_fallback")
         warnings.append("DETERMINISTIC_COMPOSITION")
+
         if budget.exhausted:
             warnings.append("DRAFT_BUDGET_EXHAUSTED")
 
@@ -133,8 +145,10 @@ async def compose(state: SearchState, generate: Generation | None, budget: Budge
         return invalid()
 
 
-def no_evidence(state: SearchState) -> dict:
+async def no_evidence(state: SearchState) -> dict:
     """Render the terminal NoEvidence report when a completed search yields zero rows."""
+    await emit("report_started")
+
     try:
         result = report.empty(state)
 

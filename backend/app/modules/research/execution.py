@@ -6,15 +6,17 @@ from typing import cast
 import structlog
 from langgraph.types import StateSnapshot
 from psycopg import Error as CheckpointError
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agent.activity import observing
 from app.agent.graph import ResearchGraph, StageObserver, pending_clarification, resume, start
 from app.agent.schemas.intake import HiringRequest, PreferenceSnapshot
 from app.agent.state import IntakeInput, SearchState
 from app.core.config import get_settings
 from app.db.models import ResearchReport, ResearchRun
+from app.modules.research.activity import append
 from app.modules.research.evidence import build_index
 from app.modules.research.repository import active_action
 
@@ -54,11 +56,19 @@ async def recover(db: AsyncSession, hours: int) -> None:
         "EXECUTION_INTERRUPTED", "Execution stopped. External calls may have occurred."
     )
 
-    await db.execute(
-        update(ResearchRun)
-        .where(ResearchRun.status == "running")
-        .values(**terminal(hours, problem))
+    stranded = await db.scalars(
+        select(ResearchRun).where(ResearchRun.status == "running").with_for_update()
     )
+
+    for run in stranded:
+        await db.execute(
+            update(ResearchRun)
+            .where(*active_action(run))
+            .values(
+                **terminal(hours, problem),
+                activities=append(run.activities, "failed", code=problem["code"]),
+            )
+        )
 
 
 def pause_record(snapshot: StateSnapshot, *, accepted: bool = False) -> dict | None:
@@ -186,10 +196,28 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
 
         logger.info("research_stage", run_id=str(work.id), stage=stage)
 
+    locked_history = select(ResearchRun.activities).where(*active_action(work)).with_for_update()
+
+    async def record(kind: str, payload: dict) -> None:
+        """Append a public activity entry while holding the row lock for the active action."""
+        async with sessions.begin() as db:
+            history = await db.scalar(locked_history)
+
+            if history is None:
+                raise RecoveryRequired
+
+            updated = append(history, kind, **payload)
+
+            if updated is not history:
+                await db.execute(
+                    update(ResearchRun).where(*active_action(work)).values(activities=updated)
+                )
+
     report = None
 
     try:
-        snapshot = await invoke(graph, work, observe)
+        with observing(record):
+            snapshot = await invoke(graph, work, observe)
         values, report = projection(snapshot, hours)
         values["warnings"] = list(dict.fromkeys([*work.warnings, *values["warnings"]]))
     except (CheckpointError, SQLAlchemyError):
@@ -204,6 +232,23 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
         values = terminal(hours, failure("EXECUTION_FAILED", "Research could not finish."))
 
     async with sessions.begin() as db:
+        history = await db.scalar(locked_history)
+
+        if history is None:
+            return
+
+        if pause := values.get("pause"):
+            values["activities"] = append(
+                history,
+                "clarification_requested",
+                turn=pause["ordinal"],
+                questions=len(pause["payload"]["questions"]),
+            )
+        elif report:
+            values["activities"] = append(history, "completed", result_kind=report.kind)
+        else:
+            values["activities"] = append(history, "failed", code=values["problem"]["code"])
+
         # A stale action must not publish a report, even if its graph finished.
         run_id = await db.scalar(
             update(ResearchRun)

@@ -12,6 +12,7 @@ from app.agent.schemas.intake import HiringRequest, PreferenceSnapshot
 from app.core.exceptions import AppError, ConflictError
 from app.db.models import ResearchRun
 from app.modules.preferences.service import Preferences, PreferencesUnavailable
+from app.modules.research.activity import append
 from app.modules.research.repository import at_capacity, expired, owned_run
 
 
@@ -142,6 +143,12 @@ async def queue_resume(
             body.pause_id: {"digest": fingerprint, "exchange": exchange.model_dump(mode="json")},
         }
         run.action = {"kind": "resume", "pause": pause, "response": payload}
+        run.activities = append(
+            run.activities,
+            "answers_accepted",
+            turn=pause["ordinal"],
+            questions=len(exchange.answers),
+        )
         run.pause = None
         run.expires_at = None
         run.status = "queued"

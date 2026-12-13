@@ -12,6 +12,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, StateSnapshot
 
+from app.agent.activity import emit
 from app.agent.checkpoints import open_checkpointer
 from app.agent.nodes import market, search
 from app.agent.nodes.clarify import clarify, pending_question_set
@@ -88,6 +89,7 @@ def build_graph(
 
     async def assess(state: AgentState):
         """Run the intake node and tag pending clarification turns with the clarify route."""
+        await emit("intake_started", turn=len(state.get("exchanges", [])) + 1)
         update = await intake(
             state,
             extract=extract,
@@ -104,7 +106,20 @@ def build_graph(
 
     async def plan(state: AgentState, runtime: Runtime[ActiveClock]):
         """Initialize the search plan when a jobs provider is wired, else stop at plan."""
+        scope = state.get("scope")
+
+        if scope and scope.role and scope.location and scope.country:
+            await emit(
+                "scope_resolved",
+                role=scope.role,
+                location=scope.location,
+                country=scope.country,
+                target=state["request"].target,
+            )
+
+        await emit("planning_started")
         await active_clock(state, runtime).stage("plan")
+
         if jobs is None:
             return {"route": "plan"}
 
@@ -142,20 +157,49 @@ def build_graph(
         async def fetch(state: SearchState, runtime: Runtime[ActiveClock]):
             """Execute the selected search tool call and update accumulated active time."""
             clock = active_clock(state, runtime)
+
+            if choice := state["selection"]:
+                await emit("query_selected", **choice.model_dump())
+
             update = await search.fetch(state, jobs, clock.deadline(quota))
 
             return {**update, "active_seconds": clock.elapsed()}
 
-        def finish(state: SearchState, runtime: Runtime[ActiveClock]):
+        async def finish(state: SearchState, runtime: Runtime[ActiveClock]):
             """Finalize search route, warnings, and active time."""
             clock = active_clock(state, runtime)
+            update = search.finish(state)
+            stats = state["stats"]
 
-            return {**search.finish(state), "active_seconds": clock.elapsed()}
+            await emit(
+                "search_finished",
+                raw=stats.raw,
+                duplicates=stats.duplicates,
+                eligible=stats.retained,
+                reason=update["stop_reason"],
+            )
+
+            return {**update, "active_seconds": clock.elapsed()}
+
+        async def widen(state: SearchState):
+            """Expand the search window and record the broadening observation."""
+            update = search.broaden(state)
+            attempt = update["attempts"][-1]
+
+            await emit(
+                "search_broadened",
+                days=attempt.days,
+                reason="below_target",
+                eligible=len(state["eligible_ids"]),
+                promoted=attempt.promoted,
+            )
+
+            return update
 
         graph.add_node("choose", choose)
         graph.add_node("fetch", fetch)
         graph.add_node("filter", search.install)
-        graph.add_node("broaden", search.broaden)
+        graph.add_node("broaden", widen)
         graph.add_node("finish", finish)
         graph.add_conditional_edges("plan", after_plan)
         graph.add_conditional_edges("choose", after_choice)
@@ -191,6 +235,13 @@ def build_graph(
                 """Run LLM extraction across batches under the shared active clock and budget."""
                 clock = active_clock(state, runtime)
                 await clock.stage("analysis")
+
+                await emit(
+                    "analysis_started",
+                    batches=len(state["batches"]),
+                    postings=len(state["eligible_ids"]),
+                )
+
                 budget = Budget(
                     quota,
                     state.get("usage", []),
@@ -206,6 +257,8 @@ def build_graph(
                 """Compose the final market brief and update accumulated active seconds."""
                 clock = active_clock(state, runtime)
                 await clock.stage("report")
+                await emit("report_started")
+
                 budget = Budget(
                     quota,
                     state.get("usage", []),

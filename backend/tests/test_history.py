@@ -149,12 +149,15 @@ async def test_interrupt_reconnect_and_finish(server, monkeypatch):
             assert paused[0] == again[0] and paused[-3:] == again[-3:]
             assert [e["type"] for e in again] == [
                 "RUN_STARTED",
+                "ACTIVITY_SNAPSHOT",
                 "STATE_SNAPSHOT",
                 "CUSTOM",
                 "RUN_FINISHED",
             ]
 
-            pause = again[1]["snapshot"]["clarification"]
+            initial = again[1]["content"]["activities"]
+            assert [a["kind"] for a in initial] == ["intake_started", "clarification_requested"]
+            pause = again[2]["snapshot"]["clarification"]
             outcome = again[-1]["outcome"]
             assert (
                 outcome["type"] == "interrupt"
@@ -169,6 +172,15 @@ async def test_interrupt_reconnect_and_finish(server, monkeypatch):
             assert (await client.post(path + "/resume", json=reply)).status_code == 202
 
             done = events(await client.get(url))
+            latest = [e for e in done if e["type"] == "ACTIVITY_SNAPSHOT"][-1]
+            items = latest["content"]["activities"]
+
+            assert latest["messageId"] == again[1]["messageId"]
+            assert items == (await client.get(path)).json()["activities"]
+            assert items[:2] == initial
+            assert [a["kind"] for a in items[2:4]] == ["answers_accepted", "intake_started"]
+            assert items[3]["payload"] == {"turn": 2}
+            assert items[-1]["kind"] == "completed"
             assert done[0]["runId"] != again[0]["runId"]
             assert done[-1]["outcome"]["type"] == "success"
             assert done[-3]["snapshot"]["status"] == "completed"
@@ -207,6 +219,7 @@ async def test_retention_retry(server, monkeypatch):
                         .values(expires_at=func.now())
                     )
 
+                assert (await client.get(path)).status_code == 404
                 assert (await client.get(wait + "/stream")).status_code == 404
                 assert (await client.get(path + "/result")).status_code == 404
                 assert (await client.get(ROOT)).json()["items"] == []
@@ -279,6 +292,7 @@ async def test_disconnect_during_search(server, monkeypatch):
             await asyncio.wait_for(app(scope, receive, send), 3)
 
             assert disconnect.is_set() and b'"stage":"search"' in b"".join(frames)
+            assert b"ACTIVITY_SNAPSHOT" in b"".join(frames)
             running = (await client.get(path)).json()
             assert running["status"] == "running" and running["expires_at"]
         finally:
