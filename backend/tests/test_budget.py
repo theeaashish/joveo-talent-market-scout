@@ -128,3 +128,29 @@ def test_gemini_backoff_honors_structured_delay_and_status():
         retry_delay(httpx.HTTPStatusError("auth", request=request, response=httpx.Response(401)))
         is None
     )
+
+
+@pytest.mark.parametrize("daily", [True, False])
+async def test_quota_stops_remaining_batches_and_composition(model_window, daily):
+    """Verify daily vs per-minute quota errors stop remaining batches and composition."""
+    from app.providers.llm.gemini import provider_failure
+
+    class Limited(Exception):
+        """Synthetic HTTP 429 quota error with daily or per-minute quotaId metadata."""
+
+        code = 429
+        details = {"quotaId": "RequestsPerDay" if daily else "RequestsPerMinute"}
+
+    invoke = AsyncMock(side_effect=provider_failure(Limited()))
+    calls = []
+
+    for stage in ("b001", "b002", "composition"):
+        budget = Budget(model_window, calls, 470, True, model_window.clock)
+        assert await budget.generate(stage, 100, invoke, str) is None
+        assert budget.exhausted
+        calls = budget.calls
+
+    assert invoke.await_count == (1 if daily else 2)
+
+    if daily:
+        assert await model_window.reserve(100, 470) is None

@@ -41,5 +41,8 @@ jobs:
           POSTGRES_CONTAINER: ${{ job.services.db.id }}
         run: docker exec "$POSTGRES_CONTAINER" createdb --username app app
       - run: make check
-      - name: Verify migrations
-        run: make migrate-check
+      - name: Verify application migrations and isolated checkpoint bootstrap
+        run: |
+          make upgrade checkpoints
+          make checkpoints
+          make migrate-check

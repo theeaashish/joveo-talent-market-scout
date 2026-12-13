@@ -1,6 +1,7 @@
 import json
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -33,6 +34,28 @@ class Unavailable(Exception):
     def __init__(self, delay: float | None = None):
         """Initialize the error with an optional retry delay in seconds."""
         self.delay = delay
+
+
+class QuotaExceeded(Unavailable):
+    """A daily refusal or a rate limit that may clear after one backoff."""
+
+
+def provider_failure(error: Exception) -> Unavailable:
+    """Classify a provider exception as QuotaExceeded (429/daily) or Unavailable."""
+    cause = error.__cause__ or error
+    code = getattr(cause, "code", None) or getattr(
+        getattr(cause, "response", None), "status_code", None
+    )
+
+    if code != 429 and not isinstance(error, ModelRateLimitError):
+        return Unavailable(retry_delay(error))
+
+    # Daily and zero-allocation limits do not clear with a short RetryInfo wait.
+    details = str(getattr(cause, "details", "")) + " " + str(cause)
+    if re.search(r"per[ _-]?day|daily|limit[\s'\":=]+0\b", details, re.I):
+        return QuotaExceeded()
+
+    return QuotaExceeded(retry_delay(error))
 
 
 def retry_delay(error: Exception) -> float | None:
@@ -114,7 +137,12 @@ def check_response(raw: AIMessage) -> None:
         raise Unavailable()
 
 
-def structured(api_key: SecretStr, schema: type[BaseModel], max_tokens: int) -> Generation:
+def structured(
+    api_key: SecretStr,
+    schema: type[BaseModel],
+    max_tokens: int,
+    stack: AsyncExitStack | None = None,
+) -> Generation:
     """Create a structured-output Gemini generation callable bound to a Pydantic schema."""
     clients = {}
 
@@ -130,6 +158,8 @@ def structured(api_key: SecretStr, schema: type[BaseModel], max_tokens: int) -> 
                 request_timeout=35,
                 max_tokens=max_tokens,
             )
+            if stack:
+                stack.push_async_callback(chat.aclose)
             clients[model] = chat.with_structured_output(
                 schema, method="json_schema", include_raw=True
             )
@@ -137,7 +167,7 @@ def structured(api_key: SecretStr, schema: type[BaseModel], max_tokens: int) -> 
         try:
             result = await clients[model].ainvoke(prompt)
         except (ModelError, ChatGoogleGenerativeAIError, httpx.HTTPError, TimeoutError) as exc:
-            raise Unavailable(retry_delay(exc)) from None
+            raise provider_failure(exc) from None
 
         raw = result["raw"]
         check_response(raw)
@@ -153,9 +183,9 @@ def structured(api_key: SecretStr, schema: type[BaseModel], max_tokens: int) -> 
     return generate
 
 
-def gemini_extractor(api_key: SecretStr) -> Extractor:
+def gemini_extractor(api_key: SecretStr, stack: AsyncExitStack | None = None) -> Extractor:
     """Create an async Gemini extractor function bound to ExtractedScope."""
-    generate = structured(api_key, ExtractedScope, 2048)
+    generate = structured(api_key, ExtractedScope, 2048, stack)
 
     async def extract(context: IntakeContext, model: str, correction: bool) -> object:
         """Invoke the Gemini model to extract a structured hiring scope JSON payload."""
@@ -164,20 +194,20 @@ def gemini_extractor(api_key: SecretStr) -> Extractor:
     return extract
 
 
-def gemini_analysis(api_key: SecretStr) -> Generation:
+def gemini_analysis(api_key: SecretStr, stack: AsyncExitStack | None = None) -> Generation:
     """Create a Gemini generation function bound to BatchExtraction."""
-    return structured(api_key, BatchExtraction, 8192)
+    return structured(api_key, BatchExtraction, 8192, stack)
 
 
-def gemini_composer(api_key: SecretStr) -> Generation:
+def gemini_composer(api_key: SecretStr, stack: AsyncExitStack | None = None) -> Generation:
     """Create a Gemini generation function bound to BriefDraft."""
-    return structured(api_key, BriefDraft, 1024)
+    return structured(api_key, BriefDraft, 1024, stack)
 
 
 Selector = Callable[[BaseTool, list[tuple[str, str]], str], Awaitable[AIMessage]]
 
 
-def gemini_selector(api_key: SecretStr) -> Selector:
+def gemini_selector(api_key: SecretStr, stack: AsyncExitStack | None = None) -> Selector:
     """Use a separate native tool-calling turn without structured output or chat history."""
     clients: dict[str, ChatGoogleGenerativeAI] = {}
 
@@ -193,11 +223,13 @@ def gemini_selector(api_key: SecretStr) -> Selector:
                 request_timeout=35,
                 max_tokens=1024,
             )
+            if stack:
+                stack.push_async_callback(clients[model].aclose)
 
         try:
             raw = await clients[model].bind_tools([tool]).ainvoke(prompt)
         except (ModelError, ChatGoogleGenerativeAIError, httpx.HTTPError, TimeoutError) as exc:
-            raise Unavailable(retry_delay(exc)) from None
+            raise provider_failure(exc) from None
 
         if not isinstance(raw, AIMessage):
             raise ValueError("Missing model message")

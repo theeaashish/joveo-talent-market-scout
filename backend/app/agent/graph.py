@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,12 +25,20 @@ from app.providers.jobs.base import JobsProvider
 from app.providers.llm.budget import Budget, Limiter, provider_limiter
 from app.providers.llm.gemini import Extractor, Generation, Selector
 
+StageObserver = Callable[[str], Awaitable[None]]
+
 
 @dataclass(frozen=True)
 class ActiveClock:
     """One monotonic origin per invocation, excluding time waiting for answers."""
 
     origin: float
+    observe: StageObserver | None = None
+
+    async def stage(self, name: str) -> None:
+        """Notify the optional stage observer when entering a new graph phase."""
+        if self.observe:
+            await self.observe(name)
 
     def deadline(self, limiter: Limiter) -> float:
         """Return the monotonic deadline reserving finalization time."""
@@ -94,8 +102,9 @@ def build_graph(
 
         return update
 
-    def plan(state: AgentState):
+    async def plan(state: AgentState, runtime: Runtime[ActiveClock]):
         """Initialize the search plan when a jobs provider is wired, else stop at plan."""
+        await active_clock(state, runtime).stage("plan")
         if jobs is None:
             return {"route": "plan"}
 
@@ -123,6 +132,7 @@ def build_graph(
         async def choose(state: SearchState, runtime: Runtime[ActiveClock]):
             """Select the next search query and update accumulated active time."""
             clock = active_clock(state, runtime)
+            await clock.stage("search")
             update = await search.choose(
                 state, jobs, select, quota, fallback_verified, clock.deadline(quota)
             )
@@ -180,6 +190,7 @@ def build_graph(
             async def analyse_ads(state: SearchState, runtime: Runtime[ActiveClock]):
                 """Run LLM extraction across batches under the shared active clock and budget."""
                 clock = active_clock(state, runtime)
+                await clock.stage("analysis")
                 budget = Budget(
                     quota,
                     state.get("usage", []),
@@ -194,6 +205,7 @@ def build_graph(
             async def build_report(state: SearchState, runtime: Runtime[ActiveClock]):
                 """Compose the final market brief and update accumulated active seconds."""
                 clock = active_clock(state, runtime)
+                await clock.stage("report")
                 budget = Budget(
                     quota,
                     state.get("usage", []),
@@ -243,9 +255,6 @@ async def open_graph(
     fallback_verified: bool = False,
 ) -> AsyncGenerator[ResearchGraph]:
     """Keep one saver open for the lifetime of a persistent graph."""
-    if settings.PAUSE_TTL_HOURS is None:
-        raise ValueError("Configure PAUSE_TTL_HOURS for persistent runs")
-
     async with open_checkpointer(settings.DATABASE_URL) as saver:
         yield build_graph(
             extract,
@@ -266,7 +275,9 @@ async def open_graph(
         )
 
 
-def pending_clarification(snapshot: StateSnapshot) -> Clarification | None:
+def pending_clarification(
+    snapshot: StateSnapshot, *, accepted: bool = False
+) -> Clarification | None:
     """Inspect the latest saved state, never a caller-supplied historical checkpoint."""
     state = cast(AgentState, snapshot.values)
     if (
@@ -283,13 +294,19 @@ def pending_clarification(snapshot: StateSnapshot) -> Clarification | None:
     if snapshot.interrupts[0].value != pause.model_dump(mode="json"):
         raise ValueError("Saved interrupt does not match the pending questions")
 
-    if pause.expires_at and datetime.now(UTC) >= datetime.fromisoformat(pause.expires_at):
+    if (
+        not accepted
+        and pause.expires_at
+        and datetime.now(UTC) >= datetime.fromisoformat(pause.expires_at)
+    ):
         raise ValueError("This clarification has expired")
 
     return pause
 
 
-async def start(graph: ResearchGraph, initial: IntakeInput) -> StateSnapshot:
+async def start(
+    graph: ResearchGraph, initial: IntakeInput, *, observe: StageObserver | None = None
+) -> StateSnapshot:
     """Start a fresh run. The run ID is also the checkpoint thread ID."""
     config: RunnableConfig = {
         "recursion_limit": 64,
@@ -298,18 +315,33 @@ async def start(graph: ResearchGraph, initial: IntakeInput) -> StateSnapshot:
     if (await graph.aget_state(config)).values:
         raise ValueError("This run already exists")
 
-    await graph.ainvoke(initial, config, durability="sync", context=ActiveClock(monotonic()))
+    await graph.ainvoke(
+        initial, config, durability="sync", context=ActiveClock(monotonic(), observe)
+    )
     snapshot = await graph.aget_state(config)
     pending_clarification(snapshot)
 
     return snapshot
 
 
-async def resume(graph: ResearchGraph, thread_id: str, payload: object) -> StateSnapshot:
+async def resume(
+    graph: ResearchGraph,
+    thread_id: str,
+    payload: object,
+    *,
+    observe: StageObserver | None = None,
+    accepted_checkpoint: str | None = None,
+) -> StateSnapshot:
     """Validate before Command so a malformed submission never writes to the saver."""
     config: RunnableConfig = {"recursion_limit": 64, "configurable": {"thread_id": thread_id}}
     snapshot = await graph.aget_state(config)
-    pause = pending_clarification(snapshot)
+    # A reply already committed under the row lock may wait beyond the idle deadline.
+    if (
+        accepted_checkpoint is not None
+        and snapshot.config.get("configurable", {}).get("checkpoint_id") != accepted_checkpoint
+    ):
+        raise ValueError("Saved clarification changed")
+    pause = pending_clarification(snapshot, accepted=accepted_checkpoint is not None)
     if not pause:
         raise ValueError("No pending clarification")
 
@@ -321,7 +353,7 @@ async def resume(graph: ResearchGraph, thread_id: str, payload: object) -> State
         Command(resume={snapshot.interrupts[0].id: response}),
         config,
         durability="sync",
-        context=ActiveClock(origin),
+        context=ActiveClock(origin, observe),
     )
     result = await graph.aget_state(config)
     pending_clarification(result)

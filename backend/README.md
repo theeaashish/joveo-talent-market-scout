@@ -1,8 +1,6 @@
 # Research Agent — Backend
 
-The backend service for the Research Agent. It provides the API, persistence, and operational foundation for research workflows: accepting research requests, storing research runs and their findings, and serving results to the frontend.
-
-The research graph runs independently of FastAPI. It can stop for clarification and resume from PostgreSQL. The API currently exposes operational endpoints only.
+FastAPI accepts research and serves stored results. One lifespan worker runs the existing research graph. A browser can disconnect while the graph works or waits for clarification.
 
 ## Stack
 
@@ -21,15 +19,21 @@ cp .env.example .env
 make install
 make db
 make upgrade
-make dev
+make checkpoints
 ```
 
-The API is served at `http://127.0.0.1:8000` and the OpenAPI documentation at `http://127.0.0.1:8000/docs`.
+For the HTTP service, uncomment and fill in `GEMINI_API_KEY`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` in the ignored `.env`. Generate a local bearer token with `openssl rand -hex 32`. Set `API_TOKENS='{"reviewer":"<paste the generated token here>"}'`. Each stable owner ID needs a different secret. Keep these values server-side, including in a future Next.js app. Use a separate local database for automated tests.
 
-To run the API in Docker, copy `.env.example` as above and use `make up`. Apply migrations to the containerized database with:
+Run `make dev` with **one Uvicorn process**. The API is served at `http://127.0.0.1:8000` and the OpenAPI documentation at `http://127.0.0.1:8000/docs`.
+
+For the containerized API, configure the same private credentials. Bootstrap the database before starting the service.
 
 ```sh
+make db
+docker compose build api
 docker compose run --rm api alembic upgrade head
+docker compose run --rm api python -m app.agent.checkpoints
+make up
 ```
 
 `make down` stops the containers while retaining database data. Both workflows use the same application code. The host workflow uses the loopback database URLs in `.env`; Compose overrides them with the corresponding `COMPOSE_*` URLs, which point to the `db` service.
@@ -51,14 +55,60 @@ Leave the two container URLs on port 5432. Shell exports take precedence over th
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /health/live` | Returns `200` when the API process responds. |
-| `GET /health/ready` | Runs `SELECT 1` and returns `200` on success or `503` on database failure. |
+| `GET /health/ready` | Checks PostgreSQL and worker health. Returns `503` if either fails. |
 | `GET /docs` | Opens the OpenAPI documentation locally. |
 
-Research endpoints are not implemented yet. Register versioned routers in `app/api/router.py`; they are mounted under `/api/v1`.
+### Research over HTTP
+
+For offline verification use `make check` and `make migrate-check`. The integration tests use scripted providers with real PostgreSQL. **The following POST requests use live quota.** Check provider eligibility, rights and remaining allowance before submitting. The initial market profiles cover India and the US. Use public hiring criteria only.
+
+Set `TOKEN` in your shell to the private reviewer token. Use a new key for each investigation. Reuse the same key and exact input on a timeout or ambiguous response.
+
+```sh
+base=http://127.0.0.1:8000/api/v1/runs
+auth="Authorization: Bearer $TOKEN"
+key=$(openssl rand -hex 16)
+curl -i -H "$auth" -H "Idempotency-Key: $key" \
+  --json '{"request_text":"Engineer in Texas"}' "$base"
+```
+
+For retries reuse `$key` from the first request. Copy the UUID from the response into `RUN_ID`. Poll every one or two seconds while queued or running. If the status is `awaiting_clarification`, use the actual pause ID and answer exactly the question IDs returned. For example, if asked for the discipline and city, set `PAUSE_ID` and submit both answers.
+
+```sh
+run="$base/$RUN_ID"
+curl -H "$auth" "$run"
+curl -i -H "$auth" --json "{
+  \"kind\":\"clarification\", \"pause_id\":\"$PAUSE_ID\",
+  \"answers\":{\"q1\":\"Civil engineer\",\"q2\":\"Austin, Texas, US\"}
+}" "$run/resume"
+```
+
+After `completed`, fetch the stored output. Replace the example skill ID with one from the report.
+
+```sh
+curl -H "$auth" "$run/result"
+curl -H "$auth" "$run/result?format=markdown"
+curl -H "$auth" "$run/evidence?limit=20"
+curl -H "$auth" "$run/evidence?fact_id=skill.python&set=support"
+```
+
+- Creation accepts prose or structured fields such as `{"role":"Data Analyst","location":"Austin, US"}`. The default target is 100, with a range of 1–300. Omit `review_plan` or use false. Plan review is disabled.
+- Both POSTs commit before returning 202. An identical replay returns 200 with the current run. Creation also returns a relative `Location`. Field presence matters, even for explicit defaults. A changed body for a used key or pause returns 409. Invalid answers return 422 and leave the pause open.
+- The bearer credential determines ownership. Missing or invalid credentials return 401. Foreign, expired or missing runs return 404. An unavailable result returns 409. New starts are limited to three queued and five open runs per owner. A 429 includes `Retry-After`. Resumes and replays remain available at capacity.
+- Evidence is ordered by ID. Use `set=base` for a fact's denominator or omit `fact_id` for all retained postings. Pass `next_cursor` as `cursor` with the same filters. The page size is 1–100. Reads never contact providers. Failed runs expose a safe `problem` on the status resource.
+
+### Execution and recovery
+
+Alembic owns `research_runs` and `research_reports`. The first stores the request, pending action, progress, pause and answer receipts. The second stores one validated result, its Markdown and a private evidence index. Report insertion and the guarded completion update commit together. LangGraph owns checkpoints in the separate `langgraph` schema. The server UUID is also the thread ID.
+
+A dedicated PostgreSQL session holds an advisory lock. A second worker fails startup. The consumer claims the oldest queued action in a short transaction, releases it before provider work, and saves a pause, a result or a safe failure. An accepted resume must match the original saved interrupt. A missing or incompatible checkpoint yields `RECOVERY_REQUIRED`.
+
+Shutdown allows ten seconds for active work. On lock loss, a worker fault or an uncertain projection commit, readiness fails. Restart the process to acquire a fresh lock. Queued work continues, pauses retain their tokens, and committed results stay readable. Stranded running work becomes `EXECUTION_INTERRUPTED` because external calls may already have happened. Inspect the failure before submitting a new key. There is no automatic mid-call replay.
+
 
 ## Persistent intake and clarification
 
-Run `make upgrade` followed by `make checkpoints` before opening a persistent graph. The second command creates the restricted `langgraph` schema and applies the saver package migrations. It is safe to repeat after upgrades. Alembic owns the application schema separately. Set a positive `PAUSE_TTL_HOURS` in your environment. The example file uses 24 hours for local testing.
+Run `make upgrade` followed by `make checkpoints` before opening a persistent graph. The second command creates the restricted `langgraph` schema and applies the saver package migrations. It is safe to repeat after upgrades. Alembic owns the application schema separately. The local idle timeout defaults to 24 hours.
 
 Use the async entry points in `app.agent.graph` with a validated `IntakeInput`, an injected extractor, and a mapping from supported country codes to verified native currencies. The initial run ID becomes the thread ID.
 
@@ -101,7 +151,7 @@ Supply exactly the displayed question IDs. For example, if the first question of
 
 Plain answer strings are also accepted. Each answer must contain 1–240 characters after trimming. Use `resume` so validation happens before LangGraph writes a command. Invalid submissions leave the same pause available. Each accepted round triggers one new assessment, subject to the existing bounded retry policy. At most two rounds and three total questions are allowed. If the remaining questions cannot cover the unresolved fields, the graph stops with `NEEDS_REVISION`.
 
-Serialize calls for each thread. Idle time counts only toward the saved pause expiry. Expired pauses are rejected on inspection and resume. Physical cleanup and concurrent request coordination belong to the later application lifecycle. Run `uv run --locked pytest tests/test_clarification.py` to exercise the graph offline with scripted model turns and a fresh-process PostgreSQL restart test.
+Serialize calls for each thread. Idle time counts only toward the saved pause expiry. Expired pauses are rejected on inspection and resume. The HTTP service serializes conflicting answers. Physical cleanup is deferred. Run `uv run --locked pytest tests/test_clarification.py` to exercise the graph offline with scripted model turns and a fresh-process PostgreSQL restart test.
 
 ## Search and evidence collection
 
@@ -186,7 +236,7 @@ The private index also records denominator IDs, method, confidence and reasons. 
 
 ### Gemini limits
 
-The default limiter is shared in one process across all four operations and both models. Use one process per project or budget separately for external traffic. Before live use, verify project capacity and rights and lower the `GEMINI_*` limits in `.env.example` as needed. Set `GEMINI_DAILY_USED` to the project count already spent on the current Pacific day at every startup. Zero assumes a fresh allowance. The process cannot discover other clients' use or recover project usage after restart. With unknown recent traffic, the first minute starts empty of dispatches.
+The default limiter is shared in one process across all four operations and both models. Use one process per project or budget separately for external traffic. Before live use, verify project capacity and rights and lower the `GEMINI_*` limits in your private `.env` as needed. Set `GEMINI_DAILY_USED` to the project count already spent on the current Pacific day at every startup. Zero assumes a fresh allowance. The process cannot discover other clients' use or recover project usage after restart. With unknown recent traffic, the first minute starts empty of dispatches.
 
 The local ceiling is 12 requests and 200,000 input tokens per rolling minute and 400 requests per provider day. A run allows 40 attempts and 800,000 reserved input tokens including corrections. The adapter configures one SDK attempt. Timeout and transient failures get at most one retry within the same budget. Malformed output gets at most one correction on the primary, or on the fallback only with explicit `fallback_verified=True`. Both paths respect provider backoff. Quota waits use active time. Attempts are clipped to 35 seconds and the last 10 active seconds are reserved for finalization.
 
@@ -204,7 +254,23 @@ Before storing real observations, processing snippets with a model or publishing
 
 Use `app.db.base.Base` for mapped classes and import each class in `app/db/models/__init__.py` so Alembic can discover it. Use `get_db` for an async session and commit writes explicitly where the unit of work completes.
 
-## Configuration
+## Optional configuration
+
+The example file omits operational overrides. These are local defaults. Check the applicable terms before retaining real data.
+
+| Settings | Defaults |
+| --- | --- |
+| `JOBS_MAX_REQUESTS`, `JOBS_PAGE_SIZE` | 1 attempt and 20 rows. The conservative test-account cap can produce a partial result. Increase only after checking account headroom. |
+| `GEMINI_RPM`, `GEMINI_TPM`, `GEMINI_RPD` | 12, 200000 and 400 across models |
+| `GEMINI_DAILY_USED`, `GEMINI_RECENT_UNKNOWN` | 0 and true. Allow up to a minute before the first call. |
+| `GEMINI_GENERATIONS`, `GEMINI_INPUT_LIMIT`, `GEMINI_RUN_TOKENS` | 40 attempts, 20000 reserved tokens per call and 800000 per run |
+| `GEMINI_TIMEOUT_SECONDS`, `GEMINI_ACTIVE_SECONDS` | 35 per generation and 480 per run, excluding idle clarification time |
+| `PAUSE_TTL_HOURS`, `HISTORY_TTL_HOURS` | 24 each for local demos. Expiry hides records. It does not physically delete rows or checkpoints. |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_HEALTHCHECK_TIMEOUT_SECONDS` | 10, 20 and 2 |
+| `CORS_ORIGINS`, `CORS_ALLOW_CREDENTIALS` | `["http://localhost:3000"]` and true |
+
+A daily Gemini refusal blocks the shared limiter until the provider day resets. Repeated transient rate limits stop subsequent batches and drafting for that run. The limiter is process-local. Recheck daily usage on restart.
+
 
 Settings are loaded from `.env` or the process environment by `app/core/config.py`. `DATABASE_URL` and `TEST_DATABASE_URL` must use the `postgresql+asyncpg://` driver, and `TEST_DATABASE_URL` must name a dedicated test database. Readiness checks have a bounded database deadline controlled by `DB_HEALTHCHECK_TIMEOUT_SECONDS` (2 seconds by default).
 
@@ -212,16 +278,28 @@ The API accepts an incoming `X-Request-ID` of 1–128 ASCII letters, digits, per
 
 ## Project layout
 
+Business features live under `app/modules/`. Each module owns its routes, HTTP schemas, services and repository. Register its router in `app/api/router.py`, which applies the shared `/api/v1` prefix. Health probes stay at the root.
+
+The research module reuses the graph’s request, clarification and report contracts from `app/agent/schemas/`. The graph remains independently executable. SQLAlchemy models stay in `app/db/models/` so Alembic and the test harness use the same registry.
+
 | Path | Purpose |
 | --- | --- |
 | `app/main.py` | Application factory, lifespan, and middleware wiring. |
+| `app/modules/research/router.py` | Research HTTP endpoints and response mapping. |
+| `app/modules/research/schemas.py` | Public run views, problems, result and evidence queries, and evidence pages. |
+| `app/modules/research/service.py` | Run creation, admission, idempotency and clarification replies. |
+| `app/modules/research/repository.py` | Owner-scoped reads, queue claims and action guards. |
+| `app/modules/research/runtime.py` | Production graph and provider wiring. |
+| `app/modules/research/worker.py` | Singleton lock, queue polling, supervision and shutdown. |
+| `app/modules/research/execution.py` | Graph invocation, restart recovery and atomic result persistence. |
+| `app/modules/research/evidence.py` | Stored evidence index and pagination. |
 | `app/agent/` | Intake, clarification, search, evidence, analysis, reports and checkpoints. |
 | `app/providers/` | Gemini and Adzuna integrations. |
-| `app/api/` | Operational health routes and the versioned API router. |
+| `app/api/` | Shared bearer authentication, root health routes and versioned module registration. |
 | `app/core/` | Settings, logging, error envelope, and ASGI middleware. |
 | `app/db/` | Async engine, session dependency, declarative base, and models. |
 | `alembic/` | Migration environment and revisions. |
-| `tests/` | Test application, database harness, and health tests. |
+| `tests/` | Database harness, graph and provider tests, HTTP journeys and worker recovery tests. |
 
 ## Database migrations
 
@@ -232,7 +310,7 @@ make downgrade
 make migrate-check
 ```
 
-The migration directory starts empty. Review generated revisions before applying them. `make migrate-check` applies pending migrations and fails if the models differ from the migration head. When the API runs in Compose, `docker compose run --rm api alembic upgrade head` applies revisions with the container's database URL.
+Review generated revisions before applying them. `make migrate-check` applies pending migrations and fails if the models differ from the migration head. When the API runs in Compose, `docker compose run --rm api alembic upgrade head` applies revisions with the container's database URL.
 
 ## Quality checks
 

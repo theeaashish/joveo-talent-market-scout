@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.agent.schemas.intake import Contract
-from app.providers.llm.gemini import FALLBACK, PRIMARY, Unavailable, usage_metadata
+from app.providers.llm.gemini import FALLBACK, PRIMARY, QuotaExceeded, Unavailable, usage_metadata
 
 
 class ModelLimits(BaseSettings):
@@ -42,6 +42,7 @@ class Call(Contract):
     stage: str
     model: str
     outcome: Literal["valid", "invalid_output", "transient", "unavailable"]
+    quota_exhausted: bool = False
     reserved: int
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -158,6 +159,10 @@ class Budget:
         validate: Callable[[object], T],
     ) -> T | None:
         """Reserve quota, invoke the model with one repair/fallback retry, and record usage."""
+        # A new Budget is constructed for each graph node, including composition.
+        if self.calls and self.calls[-1].quota_exhausted:
+            self.exhausted = True
+            return None
         result = None
         self.exhausted = False
         model = PRIMARY
@@ -196,6 +201,10 @@ class Budget:
                 outcome = "invalid_output"
             except (Unavailable, TimeoutError) as exc:
                 delay = exc.delay if isinstance(exc, Unavailable) else 1
+                if isinstance(exc, QuotaExceeded):
+                    if delay is None:
+                        self.limiter.used = limits.rpd
+                    self.exhausted = delay is None or index == 1
                 outcome = "unavailable" if delay is None else "transient"
 
                 if delay is not None:
@@ -212,6 +221,7 @@ class Budget:
                     model=model,
                     outcome=outcome,
                     reserved=tokens,
+                    quota_exhausted=self.exhausted,
                     seconds=self.limiter.clock() - started,
                     **metadata,
                 )

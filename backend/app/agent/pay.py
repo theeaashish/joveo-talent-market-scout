@@ -128,9 +128,26 @@ def text_pay(post: Posting, quote: str, decision: CurrencyDecision) -> Pay | Non
     for m in OFFER.finditer(text):
         codes = [v for v in (m["unit"], m["second"], m["suffix"]) if v]
         left = text[max(0, m.start() - 45) : m.start()]
-        labelled = re.search(r"\b(?:salary|pay|wage|compensation|base)\b[^.\d]*$", left, re.I)
+        labelled = re.search(r"\b(?:salary|pay|wages?|compensation)\b[^.\d]*$", left, re.I)
 
-        if not (labelled or any(c == "$" or currency_code(c, decision) for c in codes)):
+        # A currency and period alone can describe a budget, fee or other benefit.
+        # Accept an unlabelled rate only when it is a standalone pay expression.
+        right = text[m.end() :]
+        standalone = re.fullmatch(
+            r"\s*(?:up to|from|at least|starting at)?\s*", left, re.I
+        ) and re.fullmatch(
+            r"[ ,]*(?:(?:full|part)[ -]time|plus bonus|or .+|/day)?[ .]*", right, re.I
+        )
+        if not labelled and not (
+            standalone and any(c == "$" or currency_code(c, decision) for c in codes)
+        ):
+            continue
+        if re.search(
+            r"\b(?:budget|revenue|sales|grant|funding|fees?|allowance|tuition|reimbursement|"
+            r"stipend|insurance|expenses?|costs?|turnover|portfolio|benefits?)\b",
+            left + " " + re.split(r"[.;]|\bplus\b", right[:32], maxsplit=1)[0],
+            re.I,
+        ):
             continue
 
         if not codes and not m["period"]:
@@ -163,7 +180,7 @@ def text_pay(post: Posting, quote: str, decision: CurrencyDecision) -> Pay | Non
         or len(currencies) > 1
         or re.search(r"^(?:\s*(?:/|per|or)\s*)(?:hour|week|month|year|day)", right, re.I)
         or re.search(r"\b(?:between|at most|as much as|starting at)\b", left, re.I)
-        or re.match(r"\s*(?:maximum|minimum|max|min|and\s+[$£€₹0-9])\b", right, re.I)
+        or re.match(r"\s*(?:maximum|minimum|max|min|or|and\s+[$£€₹0-9])\b", right, re.I)
         or re.search(
             r"bonus|commission|equity|\bOTE\b|\+|\d\s*(?:to|[-–—])\s*\D*$", left + right, re.I
         )

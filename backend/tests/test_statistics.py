@@ -265,3 +265,23 @@ async def test_guard_floors_and_missing_dates(fixed_reference):
 
     assert unknown.metrics.k == 0 and unknown.metrics.newest_age_seconds is None
     assert not unknown.index["recent"].base_ids and "recent" in unknown.metrics.unavailable
+
+
+async def test_non_salary_amounts_are_not_disclosures(sample):
+    """Verify budget, revenue, allowance, and fee amounts are not treated as salary disclosures."""
+    post = sample["candidates"]["p0005"]
+    row = sample["outcomes"]["b001"].rows["p0005"]
+
+    for text in (
+        "Manage a $50000/year budget",
+        "USD 50000/year in revenue",
+        "Training allowance of USD 50000/year",
+        "Pay a fee of USD 50000/year",
+    ):
+        result = observation(
+            post.model_copy(update={"snippet": text}),
+            row.model_copy(update={"pay": text}),
+            sample["plan"].currency_decision,
+        )
+
+        assert not result.disclosed and result.annual is None

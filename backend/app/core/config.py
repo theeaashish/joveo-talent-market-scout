@@ -23,7 +23,9 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     DATABASE_URL: str = Field(repr=False)
     TEST_DATABASE_URL: str | None = Field(default=None, repr=False)
-    PAUSE_TTL_HOURS: int | None = Field(default=None, gt=0)
+    PAUSE_TTL_HOURS: int = Field(default=24, gt=0)
+    HISTORY_TTL_HOURS: int = Field(default=24, gt=0)
+    API_TOKENS: dict[str, SecretStr] = Field(default_factory=dict, repr=False)
     GEMINI_API_KEY: SecretStr | None = Field(default=None, repr=False, min_length=1)
     ADZUNA_APP_ID: SecretStr | None = Field(default=None, repr=False, min_length=1)
     ADZUNA_APP_KEY: SecretStr | None = Field(default=None, repr=False, min_length=1)
@@ -35,6 +37,20 @@ class Settings(BaseSettings):
     DB_HEALTHCHECK_TIMEOUT_SECONDS: float = Field(default=2.0, gt=0)
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
     CORS_ALLOW_CREDENTIALS: bool = True
+
+    @field_validator("API_TOKENS")
+    @classmethod
+    def validate_tokens(cls, tokens: dict[str, SecretStr]) -> dict[str, SecretStr]:
+        """Ensure API tokens are distinct, printable ASCII strings of at least 16 chars."""
+        values = [token.get_secret_value() for token in tokens.values()]
+
+        if len(set(values)) != len(values) or any(
+            not value.isascii() or not value.isprintable() or " " in value or len(value) < 16
+            for value in values
+        ):
+            raise ValueError("Use distinct random ASCII bearer tokens of at least 16 characters")
+
+        return tokens
 
     @field_validator("DATABASE_URL", "TEST_DATABASE_URL")
     @classmethod

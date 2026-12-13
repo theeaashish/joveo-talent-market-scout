@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -10,20 +11,35 @@ from app.core.exceptions import ErrorEnvelopeCORSMiddleware, register_exception_
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
 from app.db.session import create_db_engine, create_session_factory
+from app.modules.research import runtime
+from app.modules.research.worker import open_worker
 
 
 def create_app() -> FastAPI:
+    """Create and configure the FastAPI application, middleware, routers, and lifespan."""
     settings = get_settings()
     production = settings.APP_ENV == "prod"
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+        """Manage DB engine, production graph, and background worker across app startup/shutdown."""
         configure_logging(settings)
         engine = create_db_engine(settings)
         app.state.db_engine = engine
         app.state.db_session_factory = create_session_factory(engine)
+
         try:
-            yield
+            async with (
+                runtime.production_graph(settings) as graph,
+                open_worker(
+                    settings.DATABASE_URL,
+                    app.state.db_session_factory,
+                    graph,
+                    settings.HISTORY_TTL_HOURS,
+                ) as worker,
+            ):
+                app.state.worker = worker
+                yield
         finally:
             await engine.dispose()
 
@@ -35,6 +51,7 @@ def create_app() -> FastAPI:
         openapi_url=None if production else "/openapi.json",
         lifespan=lifespan,
     )
+    app.state.admission = asyncio.Lock()
     register_exception_handlers(app)
     app.add_middleware(
         ErrorEnvelopeCORSMiddleware,
@@ -48,6 +65,7 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health_router)
     app.include_router(api_router)
+
     return app
 
 
