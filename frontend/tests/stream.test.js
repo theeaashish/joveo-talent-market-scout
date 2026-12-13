@@ -4,6 +4,9 @@ import {
   QueryObserver,
   environmentManager,
 } from "@tanstack/react-query";
+import { historyQueryOptions } from "../src/modules/history/api";
+import { observeResearchCache } from "../src/modules/research/cache";
+import { outputAccess } from "../src/modules/research/outputs";
 import { ApiError } from "../src/lib/api/errors";
 import { runQueryOptions, synchronizeRun } from "../src/modules/research/api";
 import {
@@ -474,4 +477,42 @@ test("stream transport preserves HTTP metadata and observe skips reconnect on pe
   expect(streamCalls).toBe(1);
   await flush(10000);
   expect(streamCalls).toBe(1);
+});
+
+test("SSE completion waits for REST before enabling reports and refreshing history", async () => {
+  cleanup.push(observeResearchCache(client));
+  const server = upstream();
+  mount(running);
+  await flush();
+  const history = historyQueryOptions({ status: "completed" }).queryKey;
+  client.setQueryData(history, {
+    pages: [{ items: [], next_cursor: null }],
+    pageParams: [undefined],
+  });
+  server.run = {
+    ...running,
+    status: "completed",
+    result_kind: "brief",
+    stage: "finished",
+    updated_at: "2026-12-13T07:00:10Z",
+    activities: [
+      ...running.activities,
+      {
+        sequence: 5,
+        timestamp: "2026-12-13T07:00:10Z",
+        kind: "completed",
+        payload: { result_kind: "brief" },
+      },
+    ],
+  };
+  server.streams[0].send(frames(server.run));
+  await flush();
+  expect(current().activities.at(-1).kind).toBe("completed");
+  expect(outputAccess(client, id)).toBeNull();
+  expect(client.getQueryState(history).isInvalidated).toBe(false);
+  server.streams[0].send([finish]);
+  await flush();
+  expect(server.reads).toHaveLength(1);
+  expect(outputAccess(client, id)).toBe("brief");
+  expect(client.getQueryState(history).isInvalidated).toBe(true);
 });

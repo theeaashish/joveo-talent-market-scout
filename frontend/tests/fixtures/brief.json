@@ -1,0 +1,379 @@
+{
+  "schema_version": 1,
+  "policy_version": 1,
+  "run_id": "59acba18-b209-43e1-bb95-7517dca68c2c",
+  "scope": {
+    "role": "Data Analyst",
+    "candidate_titles": [],
+    "location": "Austin",
+    "country": "US",
+    "geography": "city",
+    "region": null,
+    "seniority": null,
+    "work_mode": "any",
+    "required_skills": [],
+    "currency_decision": {
+      "requested": null,
+      "native": "USD",
+      "selected": "USD",
+      "origin": "native",
+      "mismatch": false
+    },
+    "provenance": {
+      "role": "prose",
+      "location": "prose",
+      "currency": "native",
+      "work_mode": "default",
+      "required_skills": "default"
+    },
+    "overrides": {}
+  },
+  "attribution": "fixture",
+  "as_of": "2026-12-12T12:00:00Z",
+  "run_notes": {
+    "request": { "request_text": "Data Analyst, Austin, US", "target": 100 },
+    "exchanges": [],
+    "plan": {
+      "role": "Data Analyst",
+      "variants": [],
+      "country": "US",
+      "geography": "city",
+      "location": "Austin",
+      "region": null,
+      "seniority": null,
+      "work_mode": "any",
+      "required_skills": [],
+      "currency_decision": {
+        "requested": null,
+        "native": "USD",
+        "selected": "USD",
+        "origin": "native",
+        "mismatch": false
+      },
+      "as_of": "2026-12-12T12:00:00Z",
+      "windows_days": [30, 45, 60],
+      "target": 100,
+      "source": "fixture",
+      "limits": {
+        "page_size": 20,
+        "max_pages": 24,
+        "max_rows": 600,
+        "max_requests": 26,
+        "max_retries": 2
+      }
+    },
+    "attempts": [
+      {
+        "round_index": 0,
+        "days": 30,
+        "promoted": 0,
+        "selection": {
+          "query": "Data Analyst",
+          "country": "US",
+          "where": "Austin",
+          "days": 30
+        },
+        "pages": [
+          {
+            "page": 1,
+            "requests": 1,
+            "failures": [],
+            "fingerprint": "ef9a9035ab90b3603d2d405218bee87995a0fe48d96a74637458cea329d327fa",
+            "raw": 5,
+            "skipped": 0,
+            "malformed": 0,
+            "duplicates": 0,
+            "gain": 5,
+            "date_only": 0,
+            "exclusions": {}
+          },
+          {
+            "page": 2,
+            "requests": 1,
+            "failures": [],
+            "fingerprint": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "raw": 0,
+            "skipped": 0,
+            "malformed": 0,
+            "duplicates": 0,
+            "gain": 0,
+            "date_only": 0,
+            "exclusions": {}
+          }
+        ],
+        "outcome": "exhausted"
+      }
+    ],
+    "stop_reason": "SCOPE_EXHAUSTED",
+    "stats": {
+      "pages": 2,
+      "requests": 2,
+      "raw": 5,
+      "skipped": 0,
+      "malformed": 0,
+      "duplicates": 0,
+      "excluded": 0,
+      "overflow": 0,
+      "retained": 5,
+      "exclusions": {}
+    },
+    "n": 5,
+    "a": 5,
+    "failed": {},
+    "skipped": {},
+    "truncated": [],
+    "incomplete_snippets": [],
+    "ordering": "unverified",
+    "warnings": ["SHORTFALL", "SCOPE_EXHAUSTED", "DETERMINISTIC_COMPOSITION"],
+    "limitations": [
+      "One provider's dated sample may include reposts and indexing dates.",
+      "Advert activity cannot establish candidate scarcity, supply or time to hire.",
+      "Disclosure is a lower bound. Missing skill mentions do not rule out requirements.",
+      "Pay uses advertised midpoints or exact amounts. No exchange rates are applied.",
+      "The search ended below the requested sample size.",
+      "Annualised 1 offers using full-time hourly \u00d7 40 \u00d7 52.",
+      "Pay excluded for 1 adverts (PREDICTED)."
+    ],
+    "usage": [
+      {
+        "stage": "intake",
+        "model": "gemini-3.5-flash-lite",
+        "outcome": "valid",
+        "quota_exhausted": false,
+        "reserved": 5771,
+        "input_tokens": null,
+        "output_tokens": null,
+        "thinking_tokens": null,
+        "seconds": 0.0
+      },
+      {
+        "stage": "selection",
+        "model": "gemini-3.5-flash-lite",
+        "outcome": "valid",
+        "quota_exhausted": false,
+        "reserved": 2206,
+        "input_tokens": null,
+        "output_tokens": null,
+        "thinking_tokens": null,
+        "seconds": 0.0
+      },
+      {
+        "stage": "b001",
+        "model": "gemini-3.5-flash-lite",
+        "outcome": "valid",
+        "quota_exhausted": false,
+        "reserved": 4871,
+        "input_tokens": null,
+        "output_tokens": null,
+        "thinking_tokens": null,
+        "seconds": 0.0
+      }
+    ],
+    "fallback": true,
+    "versions": {
+      "scope": "intake-v2",
+      "selection": "search-v1",
+      "analysis": "analysis-v1",
+      "report": "brief-v1",
+      "salary": "v1",
+      "aliases": "v1"
+    }
+  },
+  "kind": "brief",
+  "summary": [
+    {
+      "text": "The search found 5 matching Data Analyst adverts in Austin, US over 30 days.",
+      "fact_ids": ["volume"]
+    },
+    {
+      "text": "Collect more comparable, varied pay evidence before setting a band.",
+      "fact_ids": ["pay"]
+    }
+  ],
+  "metrics": {
+    "n": 5,
+    "a": 5,
+    "k": 5,
+    "f": 2,
+    "h": 5,
+    "r": 2,
+    "j": 1,
+    "l": 2,
+    "unknown_dates": 0,
+    "newest_age_seconds": 86400,
+    "missing_employers": 1,
+    "distinct_employers": 3,
+    "employers": [
+      { "name": "Atlas", "count": 2, "fact_id": "employer.1" },
+      { "name": "Birch", "count": 1, "fact_id": "employer.2" },
+      { "name": "Cedar", "count": 1, "fact_id": "employer.3" }
+    ],
+    "titles": [{ "name": "Data Analyst", "count": 5, "fact_id": "title.1" }],
+    "skills": [
+      { "name": "PostgreSQL", "count": 2, "fact_id": "skill.postgresql" },
+      { "name": "SQL", "count": 2, "fact_id": "skill.sql" },
+      { "name": "NoSQL", "count": 1, "fact_id": "skill.nosql" },
+      { "name": "Python", "count": 1, "fact_id": "skill.python" }
+    ],
+    "d": 4,
+    "c": 4,
+    "disclosure": "80.0",
+    "currency": "USD",
+    "period": "year",
+    "q1": "58000.00",
+    "median": "70000.00",
+    "q3": "85000.00",
+    "unavailable": {}
+  },
+  "insights": [
+    {
+      "text": "5 unique adverts matched. 3 distinct employers were identified and 1 adverts lacked an employer.",
+      "fact_ids": ["volume"],
+      "id": "volume",
+      "dimension": "demand",
+      "confidence": "Low",
+      "reasons": ["VOLUME_LOW", "SHORTFALL"],
+      "support_count": 5,
+      "base_count": 5
+    },
+    {
+      "text": "2 of 5 dated adverts appeared in the last seven days. 0 undated, newest age 86400 seconds.",
+      "fact_ids": ["recent"],
+      "id": "recent",
+      "dimension": "demand",
+      "confidence": "Low",
+      "reasons": ["RECENT_LOW", "SHORTFALL"],
+      "support_count": 2,
+      "base_count": 5
+    },
+    {
+      "text": "Atlas appeared in 2 of 5 adverts.",
+      "fact_ids": ["employer.1"],
+      "id": "employer.1",
+      "dimension": "demand",
+      "confidence": "Low",
+      "reasons": ["EMPLOYER_LOW", "SHORTFALL"],
+      "support_count": 2,
+      "base_count": 5
+    },
+    {
+      "text": "Birch appeared in 1 of 5 adverts.",
+      "fact_ids": ["employer.2"],
+      "id": "employer.2",
+      "dimension": "demand",
+      "confidence": "Low",
+      "reasons": ["EMPLOYER_LOW", "SHORTFALL"],
+      "support_count": 1,
+      "base_count": 5
+    },
+    {
+      "text": "Cedar appeared in 1 of 5 adverts.",
+      "fact_ids": ["employer.3"],
+      "id": "employer.3",
+      "dimension": "demand",
+      "confidence": "Low",
+      "reasons": ["EMPLOYER_LOW", "SHORTFALL"],
+      "support_count": 1,
+      "base_count": 5
+    },
+    {
+      "text": "4 of 5 adverts disclosed pay (80.0%).",
+      "fact_ids": ["disclosure"],
+      "id": "disclosure",
+      "dimension": "compensation",
+      "confidence": "Low",
+      "reasons": ["DISCLOSURE_LOW", "SHORTFALL"],
+      "support_count": 4,
+      "base_count": 5
+    },
+    {
+      "text": "4 comparable annual observations in USD. Median 70000.00, middle half 58000.00\u201385000.00.",
+      "fact_ids": ["pay"],
+      "id": "pay",
+      "dimension": "compensation",
+      "confidence": "Low",
+      "reasons": ["PAY_LOW", "SHORTFALL", "CONVERSION"],
+      "support_count": 4,
+      "base_count": 5
+    },
+    {
+      "text": "Skills assessed for 5 of 5 adverts. ",
+      "fact_ids": ["analysis"],
+      "id": "analysis",
+      "dimension": "skills",
+      "confidence": "Low",
+      "reasons": ["VOLUME_LOW", "SHORTFALL"],
+      "support_count": 5,
+      "base_count": 5
+    },
+    {
+      "text": "PostgreSQL appeared in 2 of 5 analysed adverts.",
+      "fact_ids": ["skill.postgresql"],
+      "id": "skill.postgresql",
+      "dimension": "skills",
+      "confidence": "Low",
+      "reasons": ["SKILL_LOW", "SHORTFALL"],
+      "support_count": 2,
+      "base_count": 5
+    },
+    {
+      "text": "SQL appeared in 2 of 5 analysed adverts.",
+      "fact_ids": ["skill.sql"],
+      "id": "skill.sql",
+      "dimension": "skills",
+      "confidence": "Low",
+      "reasons": ["SKILL_LOW", "SHORTFALL"],
+      "support_count": 2,
+      "base_count": 5
+    },
+    {
+      "text": "NoSQL appeared in 1 of 5 analysed adverts.",
+      "fact_ids": ["skill.nosql"],
+      "id": "skill.nosql",
+      "dimension": "skills",
+      "confidence": "Low",
+      "reasons": ["SKILL_LOW", "SHORTFALL"],
+      "support_count": 1,
+      "base_count": 5
+    },
+    {
+      "text": "Python appeared in 1 of 5 analysed adverts.",
+      "fact_ids": ["skill.python"],
+      "id": "skill.python",
+      "dimension": "skills",
+      "confidence": "Low",
+      "reasons": ["SKILL_LOW", "SHORTFALL"],
+      "support_count": 1,
+      "base_count": 5
+    }
+  ],
+  "recommendations": {
+    "title": "Data Analyst",
+    "band": null,
+    "skills": ["PostgreSQL", "SQL", "NoSQL"],
+    "fact_ids": [
+      "title.1",
+      "pay",
+      "skill.postgresql",
+      "skill.sql",
+      "skill.nosql"
+    ],
+    "reasons": [
+      "Collect more comparable, varied pay evidence before setting a band."
+    ]
+  },
+  "outlook": {
+    "label": "Competitive",
+    "basis": "planning_assumption",
+    "confidence": "Low",
+    "reason": "Neutral planning assumption due to fewer than 40 eligible adverts, fewer than 30 dated in two weeks, fewer than 10 recent adverts. Pay guidance is weak.",
+    "fact_ids": [
+      "volume",
+      "recent",
+      "fortnight",
+      "previous",
+      "advertisers",
+      "pay"
+    ]
+  }
+}

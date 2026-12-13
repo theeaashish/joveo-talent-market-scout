@@ -6,9 +6,10 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/errors";
+import { observeResearchCache } from "@/modules/research/cache";
 
-function makeQueryClient() {
-  return new QueryClient({
+export function makeQueryClient() {
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 30_000,
@@ -25,6 +26,8 @@ function makeQueryClient() {
       mutations: { retry: false },
     },
   });
+  observeResearchCache(client);
+  return client;
 }
 
 let browserClient: QueryClient | undefined;

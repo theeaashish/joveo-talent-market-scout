@@ -1,6 +1,6 @@
 # Talent Market Scout frontend
 
-Feature 07.3 adds read-only AG-UI observation to the headless creation, status and clarification workflows. The starter page is unchanged. Open `/research/<run UUID>` to load a minimal status page for an existing run.
+Feature 07.4 adds reports, paginated evidence and history, and saved currency preferences to the headless research and AG-UI workflows. The starter page is unchanged. Open `/research/<run UUID>` to load a minimal status page for an existing run.
 
 ## Local setup
 
@@ -112,6 +112,59 @@ Fetch with [eventsource-parser](https://github.com/rexxars/eventsource-parser) 4
 - The backend sends idle heartbeats every 15 seconds. After 35 seconds without a valid event or heartbeat, abort the reader. Retry dropped, invalid or idle streams after 1, 2 and 4 seconds while the query remains active. After that, use foreground polling for the rest of the mounted execution. Remounting or resuming permits a new connection. Tabs do not share streams.
 - Unmounting the last subscriber cancels the request and retry timer. Paused and terminal runs need no open connection. A resume from another tab becomes visible on REST revalidation. See the [backend timeline contract](../backend/README.md#persistent-activity-timeline).
 
+## Reports, evidence, history and preferences
+
+Feature 07.4 adds the following data modules. All hooks run under the existing `QueryProvider`. The status page and starter page are unchanged.
+
+```text
+src/
+  lib/api/schemas.ts                  Shared currency, page size and cursor contracts
+  modules/
+    research/
+      report-schema.ts                Brief and no-evidence contracts
+      evidence-schema.ts              Evidence filters, rows, pay and calculations
+      outputs.ts, query-keys.ts       Query options, completion checks and cache keys
+      hooks/use-outputs.ts            Report, Markdown and evidence hooks
+      cache.ts                        Run transitions and retention deadlines
+    history/
+      api.ts, use-history.ts          Summary pages and history synchronization
+    preferences/
+      api.ts, hooks.ts                Saved currency reads and explicit writes
+  providers/query-provider.tsx        Installs one research cache observer per client
+```
+
+### Public hooks
+
+| Import from `src/modules/`   | Call                                                 | Result                                                                                             |
+| ---------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `research/hooks/use-outputs` | `useReport(id: string)`                              | JSON query. Narrow `data.kind` to `brief` or `no_evidence`.                                        |
+| `research/hooks/use-outputs` | `useMarkdownReport(id: string, requested = false)`   | Raw Markdown query. Set `requested` for an on-demand read or call `refetch()` after completion.    |
+| `research/hooks/use-outputs` | `useEvidence(id: string, filters?: EvidenceFilters)` | Infinite query. Optional fields are `fact_id`, `set` (`support` by default or `base`) and `limit`. |
+| `history/use-history`        | `useHistory(filters?: HistoryFilters)`               | Infinite query. Optional fields are `status` (a run status) and `limit`.                           |
+| `preferences/hooks`          | `usePreferences()`                                   | Query for `{ currency: string \| null }`. A successful null value means unset.                     |
+| `preferences/hooks`          | `useUpdatePreferences()`                             | Mutation. Call `mutate({ currency: "INR" })` or await `mutateAsync`.                               |
+| `preferences/hooks`          | `useClearPreferences()`                              | Mutation. Call `mutate()` or await `mutateAsync()`. A 204 yields `{ currency: null }`.             |
+
+Mount output hooks alongside `useResearch(id)`. They observe the same run cache without starting another status request or stream. A completed REST snapshot with a result kind enables reads. Neither a terminal activity nor a history summary authorizes a fetch. While waiting, use the run's status and error. A disabled query can be pending without fetching. Output hooks also expose `isExpired`. Invalid IDs or filters throw a Zod error before fetching.
+
+The JSON contract keeps Pydantic decimals as strings, including trailing zeros. It retains attribution, fact IDs, confidence, run notes, scope, search attempts and model usage. A zero-result report has its own reason, unavailable dimensions and next search. The backend computes the statistics and supplies the Markdown. Treat Markdown and source text as untrusted data.
+
+Both infinite queries expose `data.pages`, `hasNextPage`, `fetchNextPage()`, `isFetchingNextPage` and the other TanStack Query fields. Use `data?.pages.flatMap(page => page.items)` for server order. Request the next page when `hasNextPage && !isFetching`. The default limit is 20 and the allowed range is 1–100. The library passes each opaque `next_cursor` to the next request. A null cursor ends pagination. If a cursor expires or is rejected with 422, `refetch()` starts again at the first page.
+
+- Evidence without `fact_id` returns all retained rows with null calculations. A fact selects its supporting postings or denominator. Each returned row includes the calculation metadata. See [the evidence projection](../backend/app/modules/research/evidence.py) for fields beyond OpenAPI. An unknown fact returns 404 for that filter. An empty page is a successful result.
+- History uses descending creation time and UUID. Keep nullable role and location as supplied. Reopen an item at `/research/${item.id}`, where the existing `useResearch` resumes observation. Opening an item never submits research.
+- Preference writes validate the same uppercase currency format as hiring requests. FastAPI validates ISO membership, stores preferences and resolves precedence at creation. Pass only explicit research inputs to creation. A 503 remains an error and cannot clear a previous value.
+
+### Cache synchronization and limits
+
+- JSON and Markdown have distinct keys per run. Evidence keys include the run, fact, set and limit. History keys include status and limit. Cursors belong to the infinite query's page parameters. All reads pass TanStack's abort signal to `apiRequest`.
+- Completed outputs stay fresh while retained. The query client evicts them at `expires_at`, when the status query is removed or when a status read returns 404. Output hooks also check the deadline on render and before and after each read, including manual requests. A temporary network failure, HTTP 408, 429 or 5xx on a status refresh leaves an unexpired completed output available. Authorization failures and missing resources block access. Browser timers can be delayed while suspended and local checks depend on the device clock. FastAPI enforces retention on every request.
+- One timer per QueryClient tracks the next retention deadline across cached runs and history pages. Expired rows disappear locally, including pauses and runs opened only in history. Pages may shrink or become empty while preserving their cursors.
+- The cache observer compares committed status, role, location, result kind and expiry. Creation, accepted resumes and lifecycle transitions cancel obsolete history reads and invalidate affected lists. Active lists refetch from the first page and inactive lists revalidate on use. Stage changes and activity snapshots alone do not refresh history.
+- Save and clear share a mutation scope per QueryClient. After success they cancel older preference reads and replace the exact cached value. Writes have no automatic retries. Cross-tab changes become visible on revalidation. There is no browser persistence layer.
+
+These decisions follow the installed Next.js 16.5.1 client-side TanStack Query guide, [Next.js client boundaries](https://nextjs.org/docs/app/api-reference/directives/use-client), [React 19.3.1 external store subscriptions](https://react.dev/reference/react/useSyncExternalStore), [Zod 4.6.7 discriminated unions](https://zod.dev/api#discriminated-unions) and TanStack Query 5.108.7's [infinite queries](https://tanstack.com/query/v5/docs/framework/react/reference/useInfiniteQuery), [cancellation](https://tanstack.com/query/v5/docs/framework/react/guides/query-cancellation), [cache subscriptions](https://tanstack.com/query/v5/docs/reference/QueryCache) and [mutation scopes](https://tanstack.com/query/v5/docs/framework/react/reference/useMutation).
+
 ## Checks
 
 ```sh
@@ -122,4 +175,4 @@ bun run typecheck
 bun run build
 ```
 
-The tests mock fetch. `tests/stream.test.js` passes fragmented upstream events through the Next.js GET handler and exercises cache races, cleanup and recovery with controlled timers. The existing font setup needs access to Google Fonts on a fresh build.
+The tests mock fetch. The JSON samples in `tests/fixtures/` come from the backend’s synthetic `FIVE` and empty market cases with a fixed run UUID. They require no live providers. `tests/outputs.test.js` and `tests/history-preferences.test.js` cover validation, pagination, cache races and expiry. `tests/stream.test.js` passes fragmented upstream events through the Next.js GET handler and exercises cache races, cleanup and recovery with controlled timers. The existing font setup needs access to Google Fonts on a fresh build.

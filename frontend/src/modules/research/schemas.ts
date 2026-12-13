@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currencySchema as currency } from "@/lib/api/schemas";
 
 // Python str.strip uses Unicode whitespace, including some controls rejected below.
 const strip = (value: string) =>
@@ -22,7 +23,6 @@ function publicText(max: number, trim = false) {
 const name = publicText(120);
 const level = publicText(40);
 const skills = z.array(publicText(60)).max(8);
-const currency = z.string().regex(/^[A-Z]{3}$/);
 const mode = z.enum(["any", "remote", "hybrid", "on_site"]);
 const field = z.enum([
   "role",
@@ -59,7 +59,7 @@ export const hiringRequestSchema = z
     Boolean(request.request_text || request.role || request.location),
   );
 
-const scopeSchema = z.strictObject({
+export const scopeSchema = z.strictObject({
   role: name.nullable(),
   candidate_titles: z.array(name),
   location: name.nullable(),
@@ -90,7 +90,7 @@ const scopeSchema = z.strictObject({
   ),
 });
 
-const clarificationSchema = z.strictObject({
+export const clarificationSchema = z.strictObject({
   kind: z.literal("clarification").default("clarification"),
   pause_id: z.string(),
   questions: z.array(
@@ -153,10 +153,10 @@ export type ClarificationResponse = z.infer<
   ReturnType<typeof clarificationResponseSchema>
 >;
 
-const positive = z.int().positive();
-const count = z.int().nonnegative();
-const country = z.string().regex(/^[A-Z]{2}$/);
-const days = z.literal([30, 45, 60]);
+export const positive = z.int().positive();
+export const count = z.int().nonnegative();
+export const country = z.string().regex(/^[A-Z]{2}$/);
+export const days = z.literal([30, 45, 60]);
 const page = { days, page: positive };
 const counts = { raw: count, duplicates: count, eligible: count };
 const seconds = z.number().positive();
@@ -172,6 +172,16 @@ function entry<const K extends string, P extends z.ZodRawShape>(
     payload: z.strictObject(payload),
   });
 }
+
+export const stopReason = z.enum([
+  "TARGET_MET",
+  "ROUNDS_EXHAUSTED",
+  "SCOPE_EXHAUSTED",
+  "STALLED",
+  "BUDGET",
+  "PROVIDER_ERROR",
+  "MODEL_ERROR",
+]);
 
 export const activitySchema = z.discriminatedUnion("kind", [
   entry(["intake_started"], { turn: positive }),
@@ -215,15 +225,7 @@ export const activitySchema = z.discriminatedUnion("kind", [
   entry(["page_filtered"], { ...page, ...counts }),
   entry(["search_finished"], {
     ...counts,
-    reason: z.enum([
-      "TARGET_MET",
-      "ROUNDS_EXHAUSTED",
-      "SCOPE_EXHAUSTED",
-      "STALLED",
-      "BUDGET",
-      "PROVIDER_ERROR",
-      "MODEL_ERROR",
-    ]),
+    reason: stopReason,
   }),
   entry(["analysis_started"], { batches: positive, postings: positive }),
   entry(["batch_finished"], {

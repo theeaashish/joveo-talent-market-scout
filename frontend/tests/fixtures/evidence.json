@@ -1,0 +1,117 @@
+{
+  "items": [
+    {
+      "provider_id": "1",
+      "url": null,
+      "title": "Data Analyst",
+      "company": "Atlas",
+      "location": "Austin",
+      "created": "2026-12-11T12:00:00Z",
+      "salary_min": "25",
+      "salary_max": "25",
+      "salary_is_predicted": false,
+      "salary_currency": "USD",
+      "salary_period": "hour",
+      "full_time": true,
+      "snippet_incomplete": false,
+      "evidence_id": "p0001",
+      "provider": "fixture",
+      "origins": [
+        {
+          "round_index": 0,
+          "page": 1,
+          "position": 1,
+          "retrieved_at": "2026-12-13T18:24:08.249624Z",
+          "provider_id": "1"
+        }
+      ],
+      "skill_spans": {},
+      "extraction": {
+        "evidence_id": "p0001",
+        "employer": "Atlas",
+        "recency": null,
+        "pay": null,
+        "period": null,
+        "currency": null,
+        "work_mode": null,
+        "skills": ["Postgres", "PostgreSQL", "SQL"]
+      },
+      "pay": {
+        "source": "provider",
+        "disclosed": true,
+        "low": "25",
+        "high": "25",
+        "currency": "USD",
+        "period": "hour",
+        "factor": 2080,
+        "annual": "52000",
+        "reason": null
+      },
+      "calculation": {
+        "dimension": "skills",
+        "calculation": "distinct mentions",
+        "unit": "postings",
+        "coverage": 5,
+        "confidence": "Low",
+        "reasons": ["SKILL_LOW", "SHORTFALL"]
+      }
+    },
+    {
+      "provider_id": "2",
+      "url": null,
+      "title": "Data Analyst",
+      "company": "ATLAS",
+      "location": "Austin",
+      "created": "2026-12-05T12:00:00Z",
+      "salary_min": "50000",
+      "salary_max": "70000",
+      "salary_is_predicted": false,
+      "salary_currency": "USD",
+      "salary_period": "year",
+      "full_time": true,
+      "snippet_incomplete": false,
+      "evidence_id": "p0002",
+      "provider": "fixture",
+      "origins": [
+        {
+          "round_index": 0,
+          "page": 1,
+          "position": 2,
+          "retrieved_at": "2026-12-13T18:24:08.249624Z",
+          "provider_id": "2"
+        }
+      ],
+      "skill_spans": {},
+      "extraction": {
+        "evidence_id": "p0002",
+        "employer": "ATLAS",
+        "recency": null,
+        "pay": null,
+        "period": null,
+        "currency": null,
+        "work_mode": null,
+        "skills": ["PostgreSQL"]
+      },
+      "pay": {
+        "source": "provider",
+        "disclosed": true,
+        "low": "50000",
+        "high": "70000",
+        "currency": "USD",
+        "period": "year",
+        "factor": 1,
+        "annual": "60000",
+        "reason": null
+      },
+      "calculation": {
+        "dimension": "skills",
+        "calculation": "distinct mentions",
+        "unit": "postings",
+        "coverage": 5,
+        "confidence": "Low",
+        "reasons": ["SKILL_LOW", "SHORTFALL"]
+      }
+    }
+  ],
+  "next_cursor": null
+}

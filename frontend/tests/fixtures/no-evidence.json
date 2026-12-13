@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "policy_version": 1,
+  "run_id": "59acba18-b209-43e1-bb95-7517dca68c2c",
+  "scope": {
+    "role": "Data Analyst",
+    "candidate_titles": [],
+    "location": "Austin",
+    "country": "US",
+    "geography": "city",
+    "region": null,
+    "seniority": null,
+    "work_mode": "any",
+    "required_skills": [],
+    "currency_decision": {
+      "requested": null,
+      "native": "USD",
+      "selected": "USD",
+      "origin": "native",
+      "mismatch": false
+    },
+    "provenance": {
+      "role": "prose",
+      "location": "prose",
+      "currency": "native",
+      "work_mode": "default",
+      "required_skills": "default"
+    },
+    "overrides": {}
+  },
+  "attribution": "fixture",
+  "as_of": "2026-12-12T12:00:00Z",
+  "run_notes": {
+    "request": { "request_text": "Data Analyst, Austin, US", "target": 100 },
+    "exchanges": [],
+    "plan": {
+      "role": "Data Analyst",
+      "variants": [],
+      "country": "US",
+      "geography": "city",
+      "location": "Austin",
+      "region": null,
+      "seniority": null,
+      "work_mode": "any",
+      "required_skills": [],
+      "currency_decision": {
+        "requested": null,
+        "native": "USD",
+        "selected": "USD",
+        "origin": "native",
+        "mismatch": false
+      },
+      "as_of": "2026-12-12T12:00:00Z",
+      "windows_days": [30, 45, 60],
+      "target": 100,
+      "source": "fixture",
+      "limits": {
+        "page_size": 20,
+        "max_pages": 24,
+        "max_rows": 600,
+        "max_requests": 26,
+        "max_retries": 2
+      }
+    },
+    "attempts": [
+      {
+        "round_index": 0,
+        "days": 30,
+        "promoted": 0,
+        "selection": {
+          "query": "Data Analyst",
+          "country": "US",
+          "where": "Austin",
+          "days": 30
+        },
+        "pages": [
+          {
+            "page": 1,
+            "requests": 1,
+            "failures": [],
+            "fingerprint": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "raw": 0,
+            "skipped": 0,
+            "malformed": 0,
+            "duplicates": 0,
+            "gain": 0,
+            "date_only": 0,
+            "exclusions": {}
+          }
+        ],
+        "outcome": "exhausted"
+      }
+    ],
+    "stop_reason": "SCOPE_EXHAUSTED",
+    "stats": {
+      "pages": 1,
+      "requests": 1,
+      "raw": 0,
+      "skipped": 0,
+      "malformed": 0,
+      "duplicates": 0,
+      "excluded": 0,
+      "overflow": 0,
+      "retained": 0,
+      "exclusions": {}
+    },
+    "n": 0,
+    "a": 0,
+    "failed": {},
+    "skipped": {},
+    "truncated": [],
+    "incomplete_snippets": [],
+    "ordering": "unverified",
+    "warnings": ["SHORTFALL", "SCOPE_EXHAUSTED"],
+    "limitations": [
+      "No market conclusions can be drawn from this search.",
+      "The search ended below the requested sample size."
+    ],
+    "usage": [
+      {
+        "stage": "intake",
+        "model": "gemini-3.5-flash-lite",
+        "outcome": "valid",
+        "quota_exhausted": false,
+        "reserved": 5771,
+        "input_tokens": null,
+        "output_tokens": null,
+        "thinking_tokens": null,
+        "seconds": 0.0
+      },
+      {
+        "stage": "selection",
+        "model": "gemini-3.5-flash-lite",
+        "outcome": "valid",
+        "quota_exhausted": false,
+        "reserved": 2206,
+        "input_tokens": null,
+        "output_tokens": null,
+        "thinking_tokens": null,
+        "seconds": 0.0
+      }
+    ],
+    "fallback": false,
+    "versions": {
+      "scope": "intake-v2",
+      "selection": "search-v1",
+      "analysis": "analysis-v1",
+      "report": "brief-v1",
+      "salary": "v1",
+      "aliases": "v1"
+    }
+  },
+  "kind": "no_evidence",
+  "reason": "No eligible adverts in the completed search.",
+  "unavailable": ["demand", "compensation", "skills"],
+  "next_search": "Try a broader approved job title or search a wider location."
+}
