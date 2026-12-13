@@ -1,0 +1,9 @@
+.next
+out
+build
+coverage
+node_modules
+bun.lock
+next-env.d.ts
+tsconfig.tsbuildinfo
+AGENTS.md

@@ -1,36 +1,71 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Talent Market Scout frontend
 
-## Getting Started
+Feature 07.1 adds the API boundary and TanStack Query provider. The starter page is unchanged.
 
-First, run the development server:
+## Local setup
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Use Bun 1.4.0 and Node.js 24. Follow the [backend setup](../backend/README.md) to configure PostgreSQL, migrations, the worker and a reviewer in FastAPI's `API_TOKENS` mapping.
+
+From `frontend/`, run
+
+```sh
+bun install --frozen-lockfile
+cp .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Edit the ignored `.env.local` before starting Next.js.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Server setting      | Value                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `BACKEND_API_URL`   | FastAPI origin, e.g. `http://127.0.0.1:8000`. Omit the API path, credentials, query and fragment.                   |
+| `BACKEND_API_TOKEN` | Secret **value** for one existing owner in `API_TOKENS`. Use at least 16 printable ASCII characters without spaces. |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Keep both settings on the server. Never prefix them with `NEXT_PUBLIC_`. Restart the server after changes. Configuration is checked on API requests, so the page can build without a token.
 
-## Learn More
+```sh
+bun run dev --hostname 127.0.0.1
+```
 
-To learn more about Next.js, take a look at the following resources:
+Open [the starter page](http://127.0.0.1:3000). With FastAPI running, check history without starting research or calling providers.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```sh
+curl -i 'http://127.0.0.1:3000/api/v1/runs?limit=1'
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Expect HTTP 200. A `BACKEND_CONFIG` error identifies a missing or invalid setting. Check connectivity for 502 and the token mapping for 401.
 
-## Deploy on Vercel
+## Trust boundary
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+This demo is for one reviewer on a controlled machine. **Anyone who can reach Next.js can act as that reviewer**, including starting billable runs and changing preferences. Keep both services on loopback. Public deployment requires access controls, per-user ownership, TLS, request limits and spending safeguards.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The catch-all handler accepts only the FastAPI routes below under `/api/v1`. Run IDs use canonical hyphenated UUIDs.
+
+| Path                                                            | Methods          |
+| --------------------------------------------------------------- | ---------------- |
+| `/runs`                                                         | GET, POST        |
+| `/runs/{id}`                                                    | GET              |
+| `/runs/{id}/resume`                                             | POST             |
+| `/runs/{id}/result`, `/runs/{id}/evidence`, `/runs/{id}/stream` | GET              |
+| `/preferences`                                                  | GET, PUT, DELETE |
+
+The handler sets bearer authorization, forwards only selected headers and never follows upstream redirects. It passes response streams through with private, no-store caching. FastAPI owns authentication, authorization, validation and persistence.
+
+## REST integration
+
+Use `apiRequest` with paths relative to `/api/v1` and a Zod response schema. It returns data, status and headers. Use `format: "text"` with `z.string()` for Markdown and `z.void()` for 204. HTTP failures retain the FastAPI error envelope when present. Network and malformed-response errors have distinct kinds. Abort signals propagate through the client. SSE consumers will use the stream route directly in a later phase.
+
+Use `runQueryOptions(id)` for status reads. The provider creates a separate server client and reuses one browser client. Queries stay fresh for 30 seconds and inactive data expires after five minutes. Network errors and HTTP 408, 502, 503 and 504 get up to two retries. Mutations have automatic retries disabled.
+
+Keep the schemas aligned with FastAPI OpenAPI and the Pydantic models in `app/modules/research/schemas.py`, `app/agent/schemas/` and `app/agent/activity.py`. Preserve omitted hiring fields for replay. FastAPI checks ISO currency membership, while the frontend checks the three-letter uppercase format.
+
+## Checks
+
+```sh
+bun test
+bun run lint
+bun run format:check
+bun run typecheck
+bun run build
+```
+
+The tests mock fetch. The existing font setup needs access to Google Fonts on a fresh build.
