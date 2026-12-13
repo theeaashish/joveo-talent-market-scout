@@ -15,7 +15,11 @@ function Status({ id }: { id: string }) {
 function Investigation({ params }: PageProps<"/research/[id]">) {
   const id = runIdSchema.safeParse(use(params).id);
   if (!id.success) notFound();
-  return <Status id={id.data} />;
+  return (
+    <div className="px-4 py-6 sm:px-6">
+      <Status id={id.data} />
+    </div>
+  );
 }
 
 export default function Page(props: PageProps<"/research/[id]">) {
