@@ -1,5 +1,7 @@
-import asyncio
+import json
+import re
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -14,9 +16,10 @@ from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 from app.agent.prompts.intake import IntakeContext, messages
+from app.agent.schemas.analysis import BatchExtraction, BriefDraft
 from app.agent.schemas.intake import ExtractedScope
 
 PRIMARY = "gemini-3.5-flash-lite"
@@ -35,7 +38,8 @@ class Unavailable(Exception):
 def retry_delay(error: Exception) -> float | None:
     """Return a retry delay in seconds for transient errors, or None if fatal."""
     cause = error.__cause__ or error
-    code = getattr(cause, "code", None)
+    response = getattr(cause, "response", None)
+    code = getattr(cause, "code", None) or getattr(response, "status_code", None)
 
     if not isinstance(
         error,
@@ -46,28 +50,76 @@ def retry_delay(error: Exception) -> float | None:
             httpx.TransportError,
             TimeoutError,
         ),
-    ) and not (isinstance(code, int) and 500 <= code < 600):
+    ) and not (isinstance(code, int) and (code == 429 or 500 <= code < 600)):
         return None
 
-    headers = getattr(getattr(cause, "response", None), "headers", {})
+    headers = getattr(response, "headers", {})
     value = headers.get("Retry-After")
-    if not value:
-        return 1
+    delays = []
 
-    try:
-        if value.isdigit():
-            return float(value)
-        return max(0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())
-    except (ValueError, TypeError, OverflowError):
-        return None
+    if value:
+        try:
+            if value.isdigit():
+                delays.append(float(value))
+            else:
+                delays.append((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            return None
+
+    # Google may supply a protobuf RetryInfo duration instead of an HTTP header.
+    payload = getattr(cause, "details", None)
+    if isinstance(payload, dict):
+        body = payload.get("error", payload)
+        details = body.get("details") if isinstance(body, dict) else None
+
+        if isinstance(details, list):
+            for detail in details:
+                if isinstance(detail, dict) and "retryDelay" in detail:
+                    duration = str(detail["retryDelay"])
+                    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?s", duration):
+                        return None
+                    delays.append(float(duration[:-1]))
+
+    return max(0, max(delays, default=1))
 
 
-def gemini_extractor(api_key: SecretStr) -> Extractor:
-    """Create an async Gemini extractor function bound to the given API key."""
+Prompt = list[tuple[str, str]]
+Generation = Callable[[Prompt, str], Awaitable[object]]
+usage_metadata: ContextVar[dict[str, int] | None] = ContextVar("usage", default=None)
+
+
+def check_response(raw: AIMessage) -> None:
+    """Record token usage metadata and raise Unavailable or ValueError on bad finish states."""
+    usage = usage_metadata.get()
+    if usage is not None and raw.usage_metadata:
+        usage.update(
+            input_tokens=raw.usage_metadata["input_tokens"],
+            output_tokens=raw.usage_metadata["output_tokens"],
+        )
+        reasoning = raw.usage_metadata.get("output_token_details", {}).get("reasoning")
+
+        if reasoning is not None:
+            usage["thinking_tokens"] = reasoning
+
+    finish = raw.response_metadata.get("finish_reason")
+    feedback = raw.response_metadata.get("prompt_feedback") or {}
+
+    if feedback.get("block_reason"):
+        raise Unavailable()
+
+    if finish in ("MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL"):
+        raise ValueError("Incomplete generation")
+
+    if finish not in ("STOP", None):
+        raise Unavailable()
+
+
+def structured(api_key: SecretStr, schema: type[BaseModel], max_tokens: int) -> Generation:
+    """Create a structured-output Gemini generation callable bound to a Pydantic schema."""
     clients = {}
 
-    async def extract(context: IntakeContext, model: str, correction: bool) -> object:
-        """Invoke the Gemini model to extract a structured hiring scope JSON payload."""
+    async def generate(prompt: Prompt, model: str) -> object:
+        """Invoke the Gemini model and parse raw JSON against the bound schema."""
         if model not in clients:
             chat = ChatGoogleGenerativeAI(
                 model=model,
@@ -76,32 +128,50 @@ def gemini_extractor(api_key: SecretStr) -> Extractor:
                 use_interactions_api=False,
                 retries=1,
                 request_timeout=35,
-                max_tokens=2048,
+                max_tokens=max_tokens,
             )
             clients[model] = chat.with_structured_output(
-                ExtractedScope, method="json_schema", include_raw=True
+                schema, method="json_schema", include_raw=True
             )
 
         try:
-            async with asyncio.timeout(35):
-                result = await clients[model].ainvoke(messages(context, correction))
+            result = await clients[model].ainvoke(prompt)
         except (ModelError, ChatGoogleGenerativeAIError, httpx.HTTPError, TimeoutError) as exc:
             raise Unavailable(retry_delay(exc)) from None
 
         raw = result["raw"]
-        finish = raw.response_metadata.get("finish_reason")
-        feedback = raw.response_metadata.get("prompt_feedback") or {}
+        check_response(raw)
 
-        if feedback.get("block_reason") or finish not in ("STOP", "MAX_TOKENS", None):
-            raise Unavailable()
+        # Reject LangChain's partial JSON repairs. A complete but malformed array
+        # can still be assessed row by row after the one correction attempt.
+        payload = json.loads(raw.text)
+        if result["parsing_error"]:
+            return payload
 
-        if finish == "MAX_TOKENS" or result["parsing_error"]:
-            return None
+        return schema.model_validate(payload)
 
-        # LangChain's partial JSON parser can repair a truncated response.
-        return ExtractedScope.model_validate_json(raw.text)
+    return generate
+
+
+def gemini_extractor(api_key: SecretStr) -> Extractor:
+    """Create an async Gemini extractor function bound to ExtractedScope."""
+    generate = structured(api_key, ExtractedScope, 2048)
+
+    async def extract(context: IntakeContext, model: str, correction: bool) -> object:
+        """Invoke the Gemini model to extract a structured hiring scope JSON payload."""
+        return await generate(messages(context, correction), model)
 
     return extract
+
+
+def gemini_analysis(api_key: SecretStr) -> Generation:
+    """Create a Gemini generation function bound to BatchExtraction."""
+    return structured(api_key, BatchExtraction, 8192)
+
+
+def gemini_composer(api_key: SecretStr) -> Generation:
+    """Create a Gemini generation function bound to BriefDraft."""
+    return structured(api_key, BriefDraft, 1024)
 
 
 Selector = Callable[[BaseTool, list[tuple[str, str]], str], Awaitable[AIMessage]]
@@ -132,18 +202,7 @@ def gemini_selector(api_key: SecretStr) -> Selector:
         if not isinstance(raw, AIMessage):
             raise ValueError("Missing model message")
 
-        finish = raw.response_metadata.get("finish_reason")
-        feedback = raw.response_metadata.get("prompt_feedback") or {}
-
-        if feedback.get("block_reason"):
-            raise Unavailable()
-
-        if finish in ("MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL"):
-            raise ValueError("Invalid tool call")
-
-        if finish not in ("STOP", None):
-            raise Unavailable()
-
+        check_response(raw)
         return raw
 
     return select

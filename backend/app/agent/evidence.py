@@ -62,7 +62,14 @@ def merge(first: Posting, row: Listing) -> tuple[Listing, bool]:
 
     conflict = first.pay_conflict
 
-    for name in ("salary_min", "salary_max", "salary_is_predicted"):
+    for name in (
+        "salary_min",
+        "salary_max",
+        "salary_is_predicted",
+        "salary_currency",
+        "salary_period",
+        "full_time",
+    ):
         old, new = getattr(first, name), getattr(row, name)
         if old is not None and new is not None and old != new:
             conflict = True

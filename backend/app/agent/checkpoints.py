@@ -11,6 +11,8 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import DictRow, dict_row
 from sqlalchemy.engine import make_url
 
+from app.agent.pay import Pay
+from app.agent.schemas.analysis import BatchOutcome, BatchRef, PostingExtraction
 from app.agent.schemas.intake import (
     Exchange,
     HiringRequest,
@@ -19,6 +21,19 @@ from app.agent.schemas.intake import (
     Question,
     RunProblem,
     ScopeDraft,
+)
+from app.agent.schemas.report import (
+    Fact,
+    FactSet,
+    Insight,
+    MarketBrief,
+    Metrics,
+    NoEvidence,
+    Notes,
+    Outlook,
+    Rank,
+    Recommendations,
+    Sentence,
 )
 from app.agent.schemas.search import (
     CollectionStats,
@@ -32,6 +47,7 @@ from app.agent.schemas.search import (
     ToolSelection,
 )
 from app.core.config import get_settings
+from app.providers.llm.budget import Call
 
 
 def checkpoint_dsn(database_url: str) -> str:
@@ -88,6 +104,22 @@ async def open_checkpointer(
 
         serde = JsonPlusSerializer(
             allowed_msgpack_modules=[
+                BatchRef,
+                BatchOutcome,
+                PostingExtraction,
+                Call,
+                Pay,
+                FactSet,
+                Fact,
+                Metrics,
+                Rank,
+                Outlook,
+                Notes,
+                MarketBrief,
+                NoEvidence,
+                Insight,
+                Sentence,
+                Recommendations,
                 HiringRequest,
                 PreferenceSnapshot,
                 ScopeDraft,

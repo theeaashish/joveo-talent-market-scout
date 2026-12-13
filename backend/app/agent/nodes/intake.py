@@ -1,18 +1,16 @@
-import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 
-from app.agent.prompts.intake import VERSION, IntakeContext
+from app.agent.prompts.intake import VERSION, IntakeContext, messages
 from app.agent.questions import QUESTIONS, questions_for
 from app.agent.schemas.intake import ExtractedScope, HiringRequest, PreferenceSnapshot, RunProblem
 from app.agent.scope import resolve
 from app.agent.state import AgentState, Attempt
-from app.providers.llm.gemini import FALLBACK, PRIMARY, Extractor, Unavailable
+from app.providers.llm.budget import Budget, Limiter, estimate
+from app.providers.llm.gemini import Extractor
 
-ACTIVE_SECONDS = 480
 FINALIZATION_SECONDS = 10
-GENERATION_SECONDS = 35
 
 
 def assess_scope(
@@ -57,6 +55,7 @@ async def intake(
     state: AgentState,
     *,
     extract: Extractor,
+    limiter: Limiter,
     markets: Mapping[str, str | None],
     fallback_verified: bool,
     pause_ttl_hours: int | None,
@@ -65,7 +64,7 @@ async def intake(
     # Only active work spans this timer. A fresh monotonic origin is safe after restart.
     started = monotonic()
     used = state.get("active_seconds", 0.0)
-    deadline = started + ACTIVE_SECONDS - FINALIZATION_SECONDS - used
+    deadline = started + limiter.limits.active_seconds - FINALIZATION_SECONDS - used
 
     state = {
         **state,
@@ -76,48 +75,24 @@ async def intake(
     context = IntakeContext(state["request"], list(markets), exchanges)
     attempts: list[Attempt] = list(state.get("intake_attempts", []))
 
-    model = PRIMARY
-    correction = False
-    result = None
-    retry_exceeds_budget = False
-
-    for index in range(2):
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            break
-
-        try:
-            async with asyncio.timeout(min(remaining, GENERATION_SECONDS)):
-                raw = await extract(context, model, correction)
-            data = ExtractedScope.model_validate(raw)
-            result = assess_scope(state, data, markets, pause_ttl_hours)
-        except ValueError:
-            attempts.append(Attempt(model=model, outcome="invalid_output"))
-            correction = True
-            if fallback_verified:
-                model = FALLBACK
-        except (Unavailable, TimeoutError) as exc:
-            delay = exc.delay if isinstance(exc, Unavailable) else 1
-            attempts.append(
-                Attempt(model=model, outcome="unavailable" if delay is None else "transient")
-            )
-
-            if index or delay is None:
-                break
-
-            if monotonic() + delay >= deadline:
-                retry_exceeds_budget = True
-                break
-
-            await asyncio.sleep(delay)
-        else:
-            attempts.append(Attempt(model=model, outcome="valid"))
-            break
+    budget = Budget(limiter, state.get("usage", []), deadline, fallback_verified, monotonic)
+    result = await budget.generate(
+        "intake",
+        estimate(messages(context, True), ExtractedScope),
+        lambda model, repair: extract(context, model, repair),
+        lambda raw: assess_scope(
+            state, ExtractedScope.model_validate(raw), markets, pause_ttl_hours
+        ),
+    )
+    attempts.extend(
+        Attempt(model=c.model, outcome=c.outcome)
+        for c in budget.calls[len(state.get("usage", [])) :]
+    )
 
     elapsed = monotonic()
 
     if result is None:
-        exhausted = retry_exceeds_budget or elapsed >= deadline
+        exhausted = budget.exhausted or elapsed >= deadline
         result = dict(
             scope=state.get("scope"),
             issues=state.get("issues", []),
@@ -125,7 +100,7 @@ async def intake(
             expires_at=None,
             problem=RunProblem(
                 code="BUDGET_EXHAUSTED" if exhausted else "MODEL_UNAVAILABLE",
-                message="Active time exhausted."
+                message="Model or execution budget exhausted."
                 if exhausted
                 else "Could not validate the hiring scope.",
                 recovery="Try again later.",
@@ -137,5 +112,6 @@ async def intake(
         exchanges=exchanges,
         active_seconds=used + (elapsed - started),
         intake_attempts=attempts,
+        usage=budget.calls,
         prompt_version=VERSION,
     )

@@ -4,7 +4,7 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from app.agent.schemas.intake import Contract, CurrencyDecision, Level, Mode, Name, Skills
+from app.agent.schemas.intake import Contract, Currency, CurrencyDecision, Level, Mode, Name, Skills
 
 
 class SearchLimits(Contract):
@@ -73,6 +73,13 @@ class Listing(Contract):
     salary_min: str | None
     salary_max: str | None
     salary_is_predicted: bool | None
+    # Populated only by adapters with independently verified field semantics.
+    salary_currency: Currency | None = None
+    salary_period: Literal["year", "month", "week", "hour"] | None = None
+    full_time: bool | None = None
+    pay_absence_verified: bool = False
+    snippet_incomplete: bool = False
+    source_cut: bool = False
 
 
 class Origin(Contract):

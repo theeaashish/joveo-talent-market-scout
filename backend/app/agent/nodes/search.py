@@ -1,6 +1,5 @@
 """Each node returns one replacement update. Routing owns the widening policy."""
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Literal
@@ -9,7 +8,6 @@ from langchain_core.messages import AIMessage
 
 from app.agent.collection import available_queries, search_tool, within_limits
 from app.agent.evidence import Ledger, summarize
-from app.agent.nodes.intake import GENERATION_SECONDS
 from app.agent.prompts.search import VERSION, messages
 from app.agent.relevance import equivalent_titles, key
 from app.agent.schemas.intake import RunProblem
@@ -24,7 +22,8 @@ from app.agent.schemas.search import (
 )
 from app.agent.state import AgentState, Attempt, SearchState
 from app.providers.jobs.base import JobsProvider
-from app.providers.llm.gemini import FALLBACK, PRIMARY, Selector, Unavailable
+from app.providers.llm.budget import Budget, Limiter, estimate
+from app.providers.llm.gemini import Selector
 
 
 def plan_search(state: AgentState, source: str, limits: SearchLimits) -> dict:
@@ -92,7 +91,7 @@ def local_attempt(index: int, plan: SearchPlan, promoted: int) -> SearchAttempt:
     )
 
 
-def validate_call(state: SearchState, message: AIMessage) -> ToolSelection:
+def validate_call(state: SearchState, message: object) -> ToolSelection:
     """Verify the model produced one search_jobs tool call matching the active plan."""
     if (
         not isinstance(message, AIMessage)
@@ -121,58 +120,36 @@ async def choose(
     state: SearchState,
     jobs: JobsProvider,
     select: Selector,
+    limiter: Limiter,
     fallback_verified: bool,
     deadline: float,
 ) -> dict:
     """Ask the selector model to pick one query tool call with repair and transient retry."""
     attempts = state["selection_attempts"].copy()
-    model = PRIMARY
-    correction = False
-    choice = None
-    failure = None
-
-    for index in range(2):
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            failure = "BUDGET_EXHAUSTED"
-            break
-
-        try:
-            async with asyncio.timeout(min(remaining, GENERATION_SECONDS)):
-                message = await select(
-                    search_tool(jobs, state, deadline), messages(state, correction), model
-                )
-            choice = validate_call(state, message)
-        except ValueError:
-            failure = "INVALID_TOOL_CALL"
-            attempts.append(Attempt(model=model, outcome="invalid_output"))
-            correction = True
-            if fallback_verified:
-                model = FALLBACK
-        except (Unavailable, TimeoutError) as exc:
-            failure = "MODEL_UNAVAILABLE"
-            delay = exc.delay if isinstance(exc, Unavailable) else 1
-            attempts.append(
-                Attempt(model=model, outcome="unavailable" if delay is None else "transient")
-            )
-
-            if delay is None or index:
-                break
-
-            if monotonic() + delay >= deadline:
-                failure = "BUDGET_EXHAUSTED"
-                break
-
-            await asyncio.sleep(delay)
-        else:
-            attempts.append(Attempt(model=model, outcome="valid"))
-            break
-
-    result: dict = dict(
-        selection=choice, selection_attempts=attempts, selection_prompt_version=VERSION
+    budget = Budget(limiter, state.get("usage", []), deadline, fallback_verified, monotonic)
+    tool = search_tool(jobs, state, deadline)
+    choice = await budget.generate(
+        "selection",
+        estimate(messages(state, True), ToolSelection),
+        lambda model, repair: select(tool, messages(state, repair), model),
+        lambda raw: validate_call(state, raw),
     )
-
+    attempts.extend(
+        Attempt(model=c.model, outcome=c.outcome)
+        for c in budget.calls[len(state.get("usage", [])) :]
+    )
+    result: dict = dict(
+        selection=choice,
+        selection_attempts=attempts,
+        selection_prompt_version=VERSION,
+        usage=budget.calls,
+    )
     if choice is None:
+        failure = "MODEL_UNAVAILABLE"
+        if budget.exhausted:
+            failure = "BUDGET_EXHAUSTED"
+        elif attempts[-1]["outcome"] == "invalid_output":
+            failure = "INVALID_TOOL_CALL"
         result["problem"] = RunProblem(
             code=failure or "INVALID_TOOL_CALL",
             message="Could not obtain a valid search call within budget.",

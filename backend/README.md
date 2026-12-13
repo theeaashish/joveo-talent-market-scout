@@ -34,7 +34,17 @@ docker compose run --rm api alembic upgrade head
 
 `make down` stops the containers while retaining database data. Both workflows use the same application code. The host workflow uses the loopback database URLs in `.env`; Compose overrides them with the corresponding `COMPOSE_*` URLs, which point to the `db` service.
 
-If host port `5432` is in use, set `POSTGRES_HOST_PORT` and update the port in both host database URLs in `.env`.
+### Local PostgreSQL authentication
+
+On the development host, `pg-local` already occupied port 5432 and rejected the project's test credentials. The project's existing Compose service passed the database tests on 55432. Check `docker compose ps db` and `docker ps` before changing credentials. To use that separate loopback port, update these three values in the local ignored `.env` and run `make db` before `make check`.
+
+```dotenv
+POSTGRES_HOST_PORT=55432
+DATABASE_URL=postgresql+asyncpg://app:app@127.0.0.1:55432/app
+TEST_DATABASE_URL=postgresql+asyncpg://app:app@127.0.0.1:55432/app_test
+```
+
+Leave the two container URLs on port 5432. Shell exports take precedence over the file. Existing volumes keep their original credentials. No database reset or volume deletion is needed.
 
 ## API surface
 
@@ -111,7 +121,12 @@ import httpx
 from app.agent.graph import open_graph, start
 from app.core.config import get_settings
 from app.providers.jobs.adzuna import Adzuna
-from app.providers.llm.gemini import gemini_extractor, gemini_selector
+from app.providers.llm.gemini import (
+    gemini_analysis,
+    gemini_composer,
+    gemini_extractor,
+    gemini_selector,
+)
 
 settings = get_settings()
 key = settings.GEMINI_API_KEY
@@ -121,7 +136,13 @@ if not key or not settings.ADZUNA_APP_ID or not settings.ADZUNA_APP_KEY:
 async with httpx.AsyncClient(trust_env=False) as client:
     jobs = Adzuna(client, settings.ADZUNA_APP_ID, settings.ADZUNA_APP_KEY)
     async with open_graph(
-        settings, gemini_extractor(key), markets=markets, jobs=jobs, select=gemini_selector(key)
+        settings,
+        gemini_extractor(key),
+        markets=markets,
+        jobs=jobs,
+        select=gemini_selector(key),
+        analyse=gemini_analysis(key),
+        compose=gemini_composer(key),
     ) as graph:
         snapshot = await start(graph, initial)
 ```
@@ -134,15 +155,48 @@ async with httpx.AsyncClient(trust_env=False) as client:
 2. Gemini receives the remaining choices, constraints and aggregate history. It must return one `search_jobs(query, country, where, days)` call. The graph validates the exact title, country, locality (empty for a country search) and current window before dispatch. One corrective attempt is allowed. No accumulated ads or raw error messages enter selection prompts.
 3. Fetch works on a private copy of the candidate ledger. The adapter requests numbered pages over HTTPS. Local filters check complete title phrases, area, explicit region, seniority, positive skill and work-mode cues and UTC dates. Unknown hard requirements fail closed. Stable provider IDs, permitted canonical links and complete fingerprints identify duplicates. Conflicting pay is suppressed. The graph commits one bounded fetch result and installs it in the filter node.
 4. A productive query continues until target, cap, failure or budget. A valid empty page exhausts it. A repeated fingerprint or two consecutive nonempty pages with no eligible gain stall it. Short pages alone do not end a search. Expansion rechecks older candidates at 45 and 60 days before choosing another title. Local date changes never restart an exhausted sequence. A date-limited stall may continue only at an unseen page.
-5. Read `snapshot.values["route"]` after checking for a pause. At `analysis_ready`, use only the ordered `eligible_ids` to look up `candidates`. The ledger also contains rejected rows for audit and widening. `stats` reconciles raw rows with skipped, malformed, duplicate, excluded, overflow and retained counts. Exclusion reasons may overlap. `attempts` records historical gains, promotions, page fingerprints and failures. Check `stop_reason` and `warnings` before using a partial sample. `no_evidence` requires a completed valid search. At `stop`, inspect `problem`. Analysis and reporting are outside this boundary.
+5. Read `snapshot.values["route"]` after checking for a pause. At `analysis_ready`, use only the ordered `eligible_ids` to look up `candidates`. The ledger also contains rejected rows for audit and widening. `stats` reconciles raw rows with skipped, malformed, duplicate, excluded, overflow and retained counts. Exclusion reasons may overlap. `attempts` records historical gains, promotions, page fingerprints and failures. Check `stop_reason` and `warnings` before using a partial sample. `no_evidence` requires a completed valid search. At `stop`, inspect `problem`. Omitting the analyser preserves this collection-only boundary.
 
 Use `start` and `resume` for synchronous durability and the 64-step recursion limit. A run has 480 active seconds, with the last 10 reserved for finalization. Human wait time is excluded. Saver errors propagate to the caller. A failed invocation gives no assurance that in-flight pages were saved. Inspect the latest committed thread after reconnecting. Resume only a validated pending clarification. Never replay a fetch or restart the same input to reconstruct an uncertain run. The tool does not checkpoint individual pages.
+
+## Analysis and report generation
+
+Inject `analyse` and optionally `compose` as shown above. Both take the prepared messages and a model ID. The workflow continues from the existing search finish node. No API or application tables are involved.
+
+1. **Partition** freezes sorted eligible IDs in `BatchRef` records. Each references at most 20 ads. Each encoded row fits 4,000 UTF-8 bytes, with 16,000 bytes reserved for the template in a 96,000-byte envelope. The tighter 20,000 estimated input token ceiling includes the schema and correction. Until calibrated, each serialized byte reserves one token plus envelope headroom. Long descriptions use separate passages with source offsets. The Adzuna adapter retains up to 8,192 cleaned characters and flags source clipping separately.
+2. **Analyse** visits the batches serially. `analyse_batch` sees only its assigned postings. Gemini returns literal spans. Python checks membership and quotes, removes unsupported skills and gives each ID one outcome. A failed correction can salvage individually valid rows. Complete failure with a positive sample produces `ANALYSIS_FAILED` or `BUDGET_EXHAUSTED`. A completed search with zero eligible ads produces `NoEvidence` without either model turn.
+3. **Merge** checks exact coverage before computing the global statistics. The four counts are eligible ads (N), validated rows (A), verified disclosures (D) and comparable observations (C). Skills use A. Demand and reliable structured salary fields still use the eligible set after a partial failure. A provider amount needs an explicit non-prediction flag for disclosure. Adzuna units remain unverified. A literal salary expression may independently qualify. The English parser deliberately omits unclear units, ambiguous ranges and unsupported periods from C. Only same-currency exact amounts and closed ranges enter the annual distribution. The guidance band requires at least five observations and unequal quartiles.
+4. **Report** asks Gemini to order fact IDs and break supported ties. Python supplies all values and sentences. If the composer is omitted, invalid or unavailable, the run notes flag deterministic ordering. The hiring outlook compares two seven-day slices of advertising activity. Unknown ordering at the target yields a Low-confidence neutral planning assumption. The outlook cannot establish candidate scarcity.
+
+After `start` or `resume`, inspect the terminal snapshot. For a brief or a genuine zero, use the same canonical object for both formats.
+
+```python
+state = snapshot.values
+if state.get("result"):
+    document = state["result"].model_dump_json(indent=2)
+    markdown = state["markdown"]
+if state.get("route") == "brief":
+    fact = state["facts"].index["pay"]
+    for eid in fact.support_ids:
+        posting = state["candidates"][eid]  # source, dates, page and retrieval time
+        conversion = state["facts"].pay[eid]  # bounds, factor and annual observation
+```
+
+The private index also records denominator IDs, method, confidence and reasons. For a skill, follow its fact ID to matching IDs, then find their literal spans under `state["outcomes"][batch_id].rows[eid]`. Keep the evidence private. The analysis loop commits its outcomes together at the node boundary. On a saver exception, abort and inspect the latest committed thread. A partial write cannot authorize replay of a generation or fetch.
+
+### Gemini limits
+
+The default limiter is shared in one process across all four operations and both models. Use one process per project or budget separately for external traffic. Before live use, verify project capacity and rights and lower the `GEMINI_*` limits in `.env.example` as needed. Set `GEMINI_DAILY_USED` to the project count already spent on the current Pacific day at every startup. Zero assumes a fresh allowance. The process cannot discover other clients' use or recover project usage after restart. With unknown recent traffic, the first minute starts empty of dispatches.
+
+The local ceiling is 12 requests and 200,000 input tokens per rolling minute and 400 requests per provider day. A run allows 40 attempts and 800,000 reserved input tokens including corrections. The adapter configures one SDK attempt. Timeout and transient failures get at most one retry within the same budget. Malformed output gets at most one correction on the primary, or on the fallback only with explicit `fallback_verified=True`. Both paths respect provider backoff. Quota waits use active time. Attempts are clipped to 35 seconds and the last 10 active seconds are reserved for finalization.
+
+Run `uv run --locked pytest tests/test_market.py tests/test_statistics.py tests/test_budget.py` for offline Feature 04 cases including FIVE, LARGE, the mocked Gemini SDK, virtual quota clocks, PostgreSQL restoration and disconnects. `make check` includes the earlier feature tests too.
 
 ### Provider verification and limitations
 
 Reviewed the [Adzuna overview](https://developer.adzuna.com/overview), [listings examples](https://developer.adzuna.com/docs/search), [interactive reference](https://developer.adzuna.com/activedocs) and [terms](https://developer.adzuna.com/docs/terms_of_service). The examples document query credentials, `what`, `where`, `results_per_page`, a numbered endpoint, a results array and description snippets. The adapter requests JSON, ignores provider totals, disables redirects, caps the response at 2 MiB and uses local dates. It never follows advert links.
 
-No live account calls were made for this feature. India and US support, actual maximum page size, continuity and ranking, server date filters, creation versus indexing dates, link availability, salary units and prediction semantics remain unverified. The local window uses the reported creation timestamp as a proxy. Conservative aliases, short snippets, missing or ambiguous area fields and reposts can reduce recall or leave duplicates. No account-wide rate controller is installed. Gemini access, capacity and live tool selection still need a controlled check.
+No live account calls were made for this feature. India and US support, actual maximum page size, continuity and ranking, server date filters, creation versus indexing dates, link availability, salary units and prediction semantics remain unverified. The local window uses the reported creation timestamp as a proxy. Conservative aliases, short snippets, missing or ambiguous area fields and reposts can reduce recall or leave duplicates. Jobs quota remains per-run. The Gemini limiter is process-local. Gemini access, capacity and live tool selection still need a controlled check.
 
 Before storing real observations, processing snippets with a model or publishing samples, verify the applicable rights, retention rules and attribution requirements separately. Where applicable, credit [The Adzuna API](https://www.adzuna.co.uk/). Individual advert display has additional requirements. Keep private checkpoints and credentials out of public examples.
 
@@ -161,7 +215,7 @@ The API accepts an incoming `X-Request-ID` of 1–128 ASCII letters, digits, per
 | Path | Purpose |
 | --- | --- |
 | `app/main.py` | Application factory, lifespan, and middleware wiring. |
-| `app/agent/` | Intake, clarification, search, evidence and checkpoint lifecycle. |
+| `app/agent/` | Intake, clarification, search, evidence, analysis, reports and checkpoints. |
 | `app/providers/` | Gemini and Adzuna integrations. |
 | `app/api/` | Operational health routes and the versioned API router. |
 | `app/core/` | Settings, logging, error envelope, and ASGI middleware. |

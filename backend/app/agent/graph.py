@@ -13,16 +13,17 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, StateSnapshot
 
 from app.agent.checkpoints import open_checkpointer
-from app.agent.nodes import search
+from app.agent.nodes import market, search
 from app.agent.nodes.clarify import clarify, pending_question_set
-from app.agent.nodes.intake import ACTIVE_SECONDS, FINALIZATION_SECONDS, intake
+from app.agent.nodes.intake import FINALIZATION_SECONDS, intake
 from app.agent.routing import after_intake
 from app.agent.schemas.clarification import Clarification
 from app.agent.schemas.search import SearchLimits
 from app.agent.state import AgentState, IntakeInput, SearchState
 from app.core.config import Settings
 from app.providers.jobs.base import JobsProvider
-from app.providers.llm.gemini import Extractor, Selector
+from app.providers.llm.budget import Budget, Limiter, provider_limiter
+from app.providers.llm.gemini import Extractor, Generation, Selector
 
 
 @dataclass(frozen=True)
@@ -31,10 +32,9 @@ class ActiveClock:
 
     origin: float
 
-    @property
-    def deadline(self) -> float:
+    def deadline(self, limiter: Limiter) -> float:
         """Return the monotonic deadline reserving finalization time."""
-        return self.origin + ACTIVE_SECONDS - FINALIZATION_SECONDS
+        return self.origin + limiter.limits.active_seconds - FINALIZATION_SECONDS
 
     def elapsed(self) -> float:
         """Return active seconds elapsed since the invocation origin."""
@@ -57,6 +57,10 @@ def build_graph(
     markets: Mapping[str, str | None],
     jobs: JobsProvider | None = None,
     select: Selector | None = None,
+    analyse: Generation | None = None,
+    compose: Generation | None = None,
+    batch_size: int = 20,
+    limiter: Limiter | None = None,
     limits: SearchLimits = DEFAULT_LIMITS,
     checkpointer: BaseCheckpointSaver | None = None,
     fallback_verified: bool = False,
@@ -64,6 +68,9 @@ def build_graph(
 ):
     """Supply confirmed market profiles and a saver for resumable execution."""
     profiles = dict(markets)
+    quota = limiter or provider_limiter()
+    if (analyse and not jobs) or (compose and not analyse) or not 1 <= batch_size <= 20:
+        raise ValueError("Check analysis dependencies and batch size")
 
     if (jobs is None) != (select is None):
         raise ValueError("Supply both the jobs provider and tool selector")
@@ -76,6 +83,7 @@ def build_graph(
         update = await intake(
             state,
             extract=extract,
+            limiter=quota,
             markets=profiles,
             fallback_verified=fallback_verified,
             pause_ttl_hours=pause_ttl_hours,
@@ -115,14 +123,16 @@ def build_graph(
         async def choose(state: SearchState, runtime: Runtime[ActiveClock]):
             """Select the next search query and update accumulated active time."""
             clock = active_clock(state, runtime)
-            update = await search.choose(state, jobs, select, fallback_verified, clock.deadline)
+            update = await search.choose(
+                state, jobs, select, quota, fallback_verified, clock.deadline(quota)
+            )
 
             return {**update, "active_seconds": clock.elapsed()}
 
         async def fetch(state: SearchState, runtime: Runtime[ActiveClock]):
             """Execute the selected search tool call and update accumulated active time."""
             clock = active_clock(state, runtime)
-            update = await search.fetch(state, jobs, clock.deadline)
+            update = await search.fetch(state, jobs, clock.deadline(quota))
 
             return {**update, "active_seconds": clock.elapsed()}
 
@@ -142,7 +152,73 @@ def build_graph(
         graph.add_edge("fetch", "filter")
         graph.add_conditional_edges("filter", search.next_search)
         graph.add_conditional_edges("broaden", search.next_search)
-        graph.add_edge("finish", END)
+        graph.add_node("empty", market.no_evidence)
+        graph.add_edge("empty", END)
+
+        def after_search(state: SearchState) -> str:
+            """Route after search completion to empty report, analysis partition, or END."""
+            if state.get("route") == "no_evidence":
+                return "empty"
+
+            if state.get("route") == "analysis_ready" and analyse:
+                return "partition"
+
+            return END
+
+        destinations = ["empty", END]
+        if analyse is not None:
+            destinations.append("partition")
+
+        graph.add_conditional_edges("finish", after_search, destinations)
+
+        if analyse is not None:
+
+            def partition(state: SearchState):
+                """Split eligible postings into token-bounded analysis batches."""
+                return market.partition(state, quota, batch_size)
+
+            async def analyse_ads(state: SearchState, runtime: Runtime[ActiveClock]):
+                """Run LLM extraction across batches under the shared active clock and budget."""
+                clock = active_clock(state, runtime)
+                budget = Budget(
+                    quota,
+                    state.get("usage", []),
+                    clock.deadline(quota),
+                    fallback_verified,
+                    monotonic,
+                )
+                update = await market.analyse(state, analyse, budget)
+
+                return {**update, "active_seconds": clock.elapsed()}
+
+            async def build_report(state: SearchState, runtime: Runtime[ActiveClock]):
+                """Compose the final market brief and update accumulated active seconds."""
+                clock = active_clock(state, runtime)
+                budget = Budget(
+                    quota,
+                    state.get("usage", []),
+                    clock.deadline(quota),
+                    fallback_verified,
+                    monotonic,
+                )
+                update = await market.compose(state, compose, budget)
+
+                return {**update, "active_seconds": clock.elapsed()}
+
+            graph.add_node("partition", partition)
+            graph.add_node("analyse", analyse_ads)
+            graph.add_node("merge", market.merge)
+            graph.add_node("report", build_report)
+            graph.add_conditional_edges(
+                "partition",
+                lambda s: "stop" if s.get("problem") else "analyse",
+                ["stop", "analyse"],
+            )
+            graph.add_edge("analyse", "merge")
+            graph.add_conditional_edges(
+                "merge", lambda s: "stop" if s.get("problem") else "report", ["stop", "report"]
+            )
+            graph.add_edge("report", END)
     else:
         graph.add_edge("plan", END)
 
@@ -159,6 +235,10 @@ async def open_graph(
     markets: Mapping[str, str | None],
     jobs: JobsProvider | None = None,
     select: Selector | None = None,
+    analyse: Generation | None = None,
+    compose: Generation | None = None,
+    batch_size: int = 20,
+    limiter: Limiter | None = None,
     limits: SearchLimits | None = None,
     fallback_verified: bool = False,
 ) -> AsyncGenerator[ResearchGraph]:
@@ -172,6 +252,10 @@ async def open_graph(
             markets=markets,
             jobs=jobs,
             select=select,
+            analyse=analyse,
+            compose=compose,
+            batch_size=batch_size,
+            limiter=limiter,
             limits=limits
             or SearchLimits(
                 max_requests=settings.JOBS_MAX_REQUESTS, page_size=settings.JOBS_PAGE_SIZE
@@ -188,7 +272,7 @@ def pending_clarification(snapshot: StateSnapshot) -> Clarification | None:
     if (
         not snapshot.next
         and not snapshot.interrupts
-        and state.get("route") in ("plan", "stop", "analysis_ready", "no_evidence")
+        and state.get("route") in ("plan", "stop", "analysis_ready", "no_evidence", "brief")
     ):
         return None
 

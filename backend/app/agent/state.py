@@ -1,5 +1,6 @@
-from typing import Literal, TypedDict
+from typing import Annotated, Literal, TypedDict
 
+from app.agent.schemas.analysis import BatchOutcome, BatchRef, combine
 from app.agent.schemas.intake import (
     Exchange,
     HiringRequest,
@@ -9,6 +10,7 @@ from app.agent.schemas.intake import (
     RunProblem,
     ScopeDraft,
 )
+from app.agent.schemas.report import FactSet, Result
 from app.agent.schemas.search import (
     CollectionStats,
     FetchResult,
@@ -18,9 +20,10 @@ from app.agent.schemas.search import (
     StopReason,
     ToolSelection,
 )
+from app.providers.llm.budget import Call
 
 IntakeRoute = Literal["plan", "clarify", "stop"]
-Route = Literal["plan", "clarify", "stop", "analysis_ready", "no_evidence"]
+Route = Literal["plan", "clarify", "stop", "analysis_ready", "no_evidence", "brief"]
 
 
 class IntakeInput(TypedDict):
@@ -53,6 +56,7 @@ class AgentState(IntakeInput, total=False):
     intake_attempts: list[Attempt]
     prompt_version: str
     route: Route
+    usage: list[Call]
 
 
 class SearchState(AgentState):
@@ -70,3 +74,10 @@ class SearchState(AgentState):
     stats: CollectionStats
     warnings: list[str]
     stop_reason: StopReason | None
+
+    batches: list[BatchRef]
+    outcomes: Annotated[dict[str, BatchOutcome], combine]
+
+    facts: FactSet
+    result: Result
+    markdown: str

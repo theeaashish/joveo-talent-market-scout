@@ -202,6 +202,8 @@ class RunProblem(Contract):
         "INVALID_TOOL_CALL",
         "SOURCE_UNAVAILABLE",
         "SEARCH_STALLED",
+        "INVALID_RESULT",
+        "ANALYSIS_FAILED",
     ]
     message: str
     recovery: str

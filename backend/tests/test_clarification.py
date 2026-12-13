@@ -337,7 +337,10 @@ def pause_in_process(url, state):
         extract = AsyncMock(return_value=TEXAS)
         settings = Settings(DATABASE_URL=url, PAUSE_TTL_HOURS=24)
 
-        async with open_graph(settings, extract, markets=MARKETS) as graph:
+        from app.providers.llm.budget import Limiter, ModelLimits
+
+        limiter = Limiter(ModelLimits(recent_unknown=False))
+        async with open_graph(settings, extract, markets=MARKETS, limiter=limiter) as graph:
             snapshot = await start(graph, state)
             extract.assert_awaited_once()
             return snapshot.interrupts[0]

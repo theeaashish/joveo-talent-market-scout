@@ -1,0 +1,231 @@
+"""One quota window for the whole provider and an independent cumulative run budget."""
+
+import asyncio
+import json
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+from functools import lru_cache
+from time import monotonic
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.agent.schemas.intake import Contract
+from app.providers.llm.gemini import FALLBACK, PRIMARY, Unavailable, usage_metadata
+
+
+class ModelLimits(BaseSettings):
+    """Gemini provider rate limits and per-run token/generation budget configuration."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env", env_prefix="GEMINI_", extra="ignore", frozen=True
+    )
+    rpm: int = Field(default=12, ge=1, le=12)
+    tpm: int = Field(default=200_000, ge=1, le=200_000)
+    rpd: int = Field(default=400, ge=1, le=400)
+    daily_used: int = Field(default=0, ge=0)
+    recent_unknown: bool = True
+    generations: int = Field(default=40, ge=1, le=40)
+    input_limit: int = Field(default=20_000, ge=1, le=20_000)
+    run_tokens: int = Field(default=800_000, ge=1, le=800_000)
+    timeout_seconds: float = Field(default=35, gt=0, le=35)
+    active_seconds: float = Field(default=480, gt=10, le=480)
+
+
+class Call(Contract):
+    """Audit record of a single LLM call's outcome, latency, and token usage."""
+
+    stage: str
+    model: str
+    outcome: Literal["valid", "invalid_output", "transient", "unavailable"]
+    reserved: int
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    thinking_tokens: int | None = None
+    seconds: float
+
+
+def encoded(value: object) -> str:
+    """Serialize a value to compact UTF-8 JSON without extra whitespace."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def estimate(prompt: list[tuple[str, str]], schema: type[BaseModel]) -> int:
+    """Reserve one token per serialized byte, including schema and envelope headroom."""
+    return len(encoded([prompt, schema.model_json_schema()]).encode()) + 1024
+
+
+@dataclass
+class Reservation:
+    """Mutable token reservation entry tracked in the sliding 60-second window."""
+
+    time: float
+    tokens: int
+
+
+class Limiter:
+    """Process-wide async rate limiter enforcing Gemini RPM, TPM, and RPD windows."""
+
+    def __init__(self, limits: ModelLimits, *, clock=monotonic, sleep=asyncio.sleep):
+        """Initialize the sliding-window rate limiter with configured limits and clock."""
+        self.limits = limits
+        self.clock = clock
+        self.sleep = sleep
+        self.lock = asyncio.Lock()
+        self.minute: deque[Reservation] = deque()
+        self.day = self.provider_day()
+        self.used = limits.daily_used
+        self.ready = clock() + (60 if limits.recent_unknown else 0)
+
+    @staticmethod
+    def provider_day():
+        """Return the current calendar date in the provider's Pacific Time reset zone."""
+        return datetime.now(ZoneInfo("America/Los_Angeles")).date()
+
+    async def reserve(self, tokens: int, deadline: float) -> Reservation | None:
+        """Wait for and reserve quota capacity before deadline, or return None if impossible."""
+        if not 0 < tokens <= min(self.limits.input_limit, self.limits.tpm):
+            return None
+
+        while True:
+            async with self.lock:
+                now = self.clock()
+
+                if self.day != self.provider_day():
+                    self.day, self.used = self.provider_day(), 0
+
+                if self.used >= self.limits.rpd or now >= deadline:
+                    return None
+
+                while self.minute and self.minute[0].time + 60 <= now:
+                    self.minute.popleft()
+
+                ready = self.ready
+
+                if (
+                    len(self.minute) >= self.limits.rpm
+                    or sum(r.tokens for r in self.minute) + tokens > self.limits.tpm
+                ):
+                    ready = max(ready, self.minute[0].time + 60)
+
+                if ready >= deadline:
+                    return None
+
+                if now >= ready:
+                    entry = Reservation(now, tokens)
+                    self.minute.append(entry)
+                    self.used += 1
+
+                    return entry
+
+            await self.sleep(ready - now)
+
+
+@lru_cache(maxsize=1)
+def provider_limiter() -> Limiter:
+    """Return the singleton process-wide Gemini Limiter instance."""
+    return Limiter(ModelLimits())
+
+
+class Budget:
+    """Short-lived node dependency. Only completed attempt records enter the graph."""
+
+    def __init__(
+        self,
+        limiter: Limiter,
+        calls: list[Call],
+        deadline: float,
+        fallback_verified: bool,
+        now: Callable[[], float] = monotonic,
+    ):
+        """Initialize a run-scoped budget tracker backed by the shared provider limiter."""
+        self.limiter = limiter
+        self.calls = calls.copy()
+        self.deadline = deadline
+        self.now = now
+        self.fallback_verified = fallback_verified
+        self.exhausted = False
+
+    async def generate[T](
+        self,
+        stage: str,
+        tokens: int,
+        invoke: Callable[[str, bool], Awaitable[object]],
+        validate: Callable[[object], T],
+    ) -> T | None:
+        """Reserve quota, invoke the model with one repair/fallback retry, and record usage."""
+        result = None
+        self.exhausted = False
+        model = PRIMARY
+        correction = False
+        limits = self.limiter.limits
+
+        for index in range(2):
+            if (
+                len(self.calls) >= limits.generations
+                or sum(max(c.reserved, c.input_tokens or 0) for c in self.calls) + tokens
+                > limits.run_tokens
+            ):
+                self.exhausted = True
+                return None
+
+            started = self.limiter.clock()
+            deadline = started + (self.deadline - self.now())
+            entry = await self.limiter.reserve(tokens, deadline)
+
+            if entry is None:
+                self.exhausted = True
+                return None
+
+            metadata: dict[str, int] = {}
+            token = usage_metadata.set(metadata)
+            delay = None
+
+            try:
+                async with asyncio.timeout(
+                    min(limits.timeout_seconds, deadline - self.limiter.clock())
+                ):
+                    raw = await invoke(model, correction)
+                result = validate(raw)
+                outcome = "valid"
+            except ValueError:
+                outcome = "invalid_output"
+            except (Unavailable, TimeoutError) as exc:
+                delay = exc.delay if isinstance(exc, Unavailable) else 1
+                outcome = "unavailable" if delay is None else "transient"
+
+                if delay is not None:
+                    self.limiter.ready = max(self.limiter.ready, self.limiter.clock() + delay)
+            finally:
+                usage_metadata.reset(token)
+
+            if metadata.get("input_tokens"):
+                entry.tokens = metadata["input_tokens"]
+
+            self.calls.append(
+                Call(
+                    stage=stage,
+                    model=model,
+                    outcome=outcome,
+                    reserved=tokens,
+                    seconds=self.limiter.clock() - started,
+                    **metadata,
+                )
+            )
+
+            if outcome == "valid":
+                return result
+
+            if outcome == "unavailable" or index:
+                break
+
+            if outcome == "invalid_output":
+                correction = True
+                if self.fallback_verified:
+                    model = FALLBACK
+
+        return None

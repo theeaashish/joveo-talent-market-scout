@@ -94,6 +94,8 @@ def parse_listing(row: object) -> Listing | None:
         area=[clean(item, 120) for item in area[:12]] if isinstance(area, list) else [],
         created=timestamp(row.get("created")),
         snippet=clean(row.get("description"), 8192),
+        snippet_incomplete=True,
+        source_cut=isinstance(row.get("description"), str) and len(row["description"]) > 8192,
         salary_min=amount(row.get("salary_min")),
         salary_max=amount(row.get("salary_max")),
         salary_is_predicted=predicted.get(str(row.get("salary_is_predicted")).lower()),

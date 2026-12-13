@@ -531,7 +531,10 @@ async def test_postgres_disconnect_after_collection(test_engine):
             async def handle(request: httpx.Request) -> httpx.Response:
                 """Close the checkpoint DB connection mid-request before returning a page."""
                 requests.append(request)
-                await saver.conn.close()
+                # Disconnect between saver operations. Closing libpq during a
+                # pending write can free a native handle while it is in use.
+                async with saver.lock:
+                    await saver.conn.close()
 
                 return httpx.Response(200, json={"results": [job(1)]})
 
