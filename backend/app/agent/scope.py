@@ -157,6 +157,19 @@ def resolve_location(
     return locality or place or None, country
 
 
+def explicit_region(place: str, locality: str, country: str) -> str | None:
+    """Preserve an explicit city qualifier such as Texas in Austin, Texas, US."""
+    parts = {part.strip().casefold() for part in place.split(",")}
+    parts.discard(locality.casefold())
+    parts.discard(country.casefold())
+
+    for region in pycountry.subdivisions.get(country_code=country) or []:
+        if region.name.casefold() in parts or region.code.split("-")[-1].casefold() in parts:
+            return region.name
+
+    return None
+
+
 def resolve_currency(
     requested: str | None,
     native: str | None,
@@ -189,6 +202,7 @@ def resolve(
     """Produce an updated ScopeDraft and ordered list of remaining unresolved issues."""
     issues: dict[ScopeField, Issue] = {issue.field: issue for issue in state.get("issues", [])}
     previous = state.get("scope")
+    place = None
 
     if previous:
         sources = previous.provenance.copy()
@@ -198,10 +212,13 @@ def resolve(
 
         for question in exchange.questions:
             field = question.field
+            if field == "location":
+                place = exchange.answers[question.id]
             if field not in issues and previous.provenance.get(field) == "structured":
                 overrides.setdefault(field, getattr(state["request"], field))
     else:
         data, sources, overrides = initial_fields(state["request"], data, issues)
+        place = data.location
 
     role = (data.role or "").strip()
     if not role:
@@ -225,12 +242,24 @@ def resolve(
     for skill in data.required_skills or []:
         unique.setdefault(skill.strip().casefold(), skill.strip())
 
+    region = previous.region if previous else None
+    if place and data.geography == "city" and country and data.locality:
+        region = explicit_region(place, data.locality, country)
+        if (
+            not region
+            and previous
+            and previous.geography == "region"
+            and country == previous.country
+        ):
+            region = previous.location
+
     scope = ScopeDraft(
         role=role or None,
         candidate_titles=[] if "role" in issues else data.candidate_titles,
         location=location,
         country=country,
         geography=data.geography,
+        region=region,
         seniority=(data.seniority or "").strip() or None,
         work_mode=data.work_mode or "any",
         required_skills=list(unique.values()),

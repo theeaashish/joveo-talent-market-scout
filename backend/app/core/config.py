@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(repr=False)
     TEST_DATABASE_URL: str | None = Field(default=None, repr=False)
     PAUSE_TTL_HOURS: int | None = Field(default=None, gt=0)
+    GEMINI_API_KEY: SecretStr | None = Field(default=None, repr=False, min_length=1)
+    ADZUNA_APP_ID: SecretStr | None = Field(default=None, repr=False, min_length=1)
+    ADZUNA_APP_KEY: SecretStr | None = Field(default=None, repr=False, min_length=1)
+    JOBS_MAX_REQUESTS: int = Field(default=1, ge=1, le=26)
+    JOBS_PAGE_SIZE: int = Field(default=20, ge=1, le=50)
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
     DB_ECHO: bool = False

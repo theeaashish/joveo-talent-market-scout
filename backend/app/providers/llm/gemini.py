@@ -10,6 +10,8 @@ from langchain_core.exceptions import (
     ModelRateLimitError,
     ModelTimeoutError,
 )
+from langchain_core.messages import AIMessage
+from langchain_core.tools import BaseTool
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 from pydantic import SecretStr
@@ -100,3 +102,48 @@ def gemini_extractor(api_key: SecretStr) -> Extractor:
         return ExtractedScope.model_validate_json(raw.text)
 
     return extract
+
+
+Selector = Callable[[BaseTool, list[tuple[str, str]], str], Awaitable[AIMessage]]
+
+
+def gemini_selector(api_key: SecretStr) -> Selector:
+    """Use a separate native tool-calling turn without structured output or chat history."""
+    clients: dict[str, ChatGoogleGenerativeAI] = {}
+
+    async def select(tool: BaseTool, prompt: list[tuple[str, str]], model: str) -> AIMessage:
+        """Invoke the Gemini model with the search tool bound and validate its response."""
+        if model not in clients:
+            clients[model] = ChatGoogleGenerativeAI(
+                model=model,
+                api_key=api_key,
+                vertexai=False,
+                use_interactions_api=False,
+                retries=1,
+                request_timeout=35,
+                max_tokens=1024,
+            )
+
+        try:
+            raw = await clients[model].bind_tools([tool]).ainvoke(prompt)
+        except (ModelError, ChatGoogleGenerativeAIError, httpx.HTTPError, TimeoutError) as exc:
+            raise Unavailable(retry_delay(exc)) from None
+
+        if not isinstance(raw, AIMessage):
+            raise ValueError("Missing model message")
+
+        finish = raw.response_metadata.get("finish_reason")
+        feedback = raw.response_metadata.get("prompt_feedback") or {}
+
+        if feedback.get("block_reason"):
+            raise Unavailable()
+
+        if finish in ("MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL"):
+            raise ValueError("Invalid tool call")
+
+        if finish not in ("STOP", None):
+            raise Unavailable()
+
+        return raw
+
+    return select

@@ -1,34 +1,73 @@
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
+from time import monotonic
+from typing import Literal, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Command, StateSnapshot
 
 from app.agent.checkpoints import open_checkpointer
+from app.agent.nodes import search
 from app.agent.nodes.clarify import clarify, pending_question_set
-from app.agent.nodes.intake import intake
+from app.agent.nodes.intake import ACTIVE_SECONDS, FINALIZATION_SECONDS, intake
 from app.agent.routing import after_intake
 from app.agent.schemas.clarification import Clarification
-from app.agent.state import AgentState, IntakeInput
+from app.agent.schemas.search import SearchLimits
+from app.agent.state import AgentState, IntakeInput, SearchState
 from app.core.config import Settings
-from app.providers.llm.gemini import Extractor
+from app.providers.jobs.base import JobsProvider
+from app.providers.llm.gemini import Extractor, Selector
+
+
+@dataclass(frozen=True)
+class ActiveClock:
+    """One monotonic origin per invocation, excluding time waiting for answers."""
+
+    origin: float
+
+    @property
+    def deadline(self) -> float:
+        """Return the monotonic deadline reserving finalization time."""
+        return self.origin + ACTIVE_SECONDS - FINALIZATION_SECONDS
+
+    def elapsed(self) -> float:
+        """Return active seconds elapsed since the invocation origin."""
+        return monotonic() - self.origin
+
+
+def active_clock(state: AgentState, runtime: Runtime[ActiveClock]) -> ActiveClock:
+    """Return the shared invocation clock or reconstruct one from accumulated active time."""
+    # Direct graph.ainvoke calls may omit the shared invocation clock.
+    return runtime.context or ActiveClock(monotonic() - state.get("active_seconds", 0.0))
+
+
+ResearchGraph = CompiledStateGraph[SearchState, ActiveClock, IntakeInput, SearchState]
+DEFAULT_LIMITS = SearchLimits()
 
 
 def build_graph(
     extract: Extractor,
     *,
     markets: Mapping[str, str | None],
+    jobs: JobsProvider | None = None,
+    select: Selector | None = None,
+    limits: SearchLimits = DEFAULT_LIMITS,
     checkpointer: BaseCheckpointSaver | None = None,
     fallback_verified: bool = False,
     pause_ttl_hours: int | None = None,
 ):
     """Supply confirmed market profiles and a saver for resumable execution."""
     profiles = dict(markets)
+
+    if (jobs is None) != (select is None):
+        raise ValueError("Supply both the jobs provider and tool selector")
+
     if pause_ttl_hours is not None and pause_ttl_hours <= 0:
         raise ValueError("Pause retention must be positive")
 
@@ -47,15 +86,66 @@ def build_graph(
 
         return update
 
-    graph = StateGraph(AgentState, input_schema=IntakeInput)
+    def plan(state: AgentState):
+        """Initialize the search plan when a jobs provider is wired, else stop at plan."""
+        if jobs is None:
+            return {"route": "plan"}
+
+        return search.plan_search(state, jobs.name, limits)
+
+    def after_plan(state: AgentState) -> Literal["choose", "stop"]:
+        """Route to tool selection unless planning recorded a terminal problem."""
+        return "stop" if state.get("problem") else "choose"
+
+    def after_choice(state: SearchState) -> Literal["fetch", "finish"]:
+        """Route to fetch when a validated selection exists, else finalize."""
+        return "fetch" if state["selection"] else "finish"
+
+    graph = StateGraph(SearchState, input_schema=IntakeInput, context_schema=ActiveClock)
     graph.add_node("intake", assess)
     graph.add_edge(START, "intake")
     graph.add_conditional_edges("intake", after_intake)
     graph.add_node("clarify", clarify)
     graph.add_edge("clarify", "intake")
-    graph.add_node("plan", lambda state: {"route": "plan"})
+    graph.add_node("plan", plan)
     graph.add_node("stop", lambda state: {"route": "stop"})
-    graph.add_edge("plan", END)
+
+    if jobs is not None and select is not None:
+
+        async def choose(state: SearchState, runtime: Runtime[ActiveClock]):
+            """Select the next search query and update accumulated active time."""
+            clock = active_clock(state, runtime)
+            update = await search.choose(state, jobs, select, fallback_verified, clock.deadline)
+
+            return {**update, "active_seconds": clock.elapsed()}
+
+        async def fetch(state: SearchState, runtime: Runtime[ActiveClock]):
+            """Execute the selected search tool call and update accumulated active time."""
+            clock = active_clock(state, runtime)
+            update = await search.fetch(state, jobs, clock.deadline)
+
+            return {**update, "active_seconds": clock.elapsed()}
+
+        def finish(state: SearchState, runtime: Runtime[ActiveClock]):
+            """Finalize search route, warnings, and active time."""
+            clock = active_clock(state, runtime)
+
+            return {**search.finish(state), "active_seconds": clock.elapsed()}
+
+        graph.add_node("choose", choose)
+        graph.add_node("fetch", fetch)
+        graph.add_node("filter", search.install)
+        graph.add_node("broaden", search.broaden)
+        graph.add_node("finish", finish)
+        graph.add_conditional_edges("plan", after_plan)
+        graph.add_conditional_edges("choose", after_choice)
+        graph.add_edge("fetch", "filter")
+        graph.add_conditional_edges("filter", search.next_search)
+        graph.add_conditional_edges("broaden", search.next_search)
+        graph.add_edge("finish", END)
+    else:
+        graph.add_edge("plan", END)
+
     graph.add_edge("stop", END)
 
     return graph.compile(checkpointer=checkpointer)
@@ -67,8 +157,11 @@ async def open_graph(
     extract: Extractor,
     *,
     markets: Mapping[str, str | None],
+    jobs: JobsProvider | None = None,
+    select: Selector | None = None,
+    limits: SearchLimits | None = None,
     fallback_verified: bool = False,
-) -> AsyncGenerator[CompiledStateGraph]:
+) -> AsyncGenerator[ResearchGraph]:
     """Keep one saver open for the lifetime of a persistent graph."""
     if settings.PAUSE_TTL_HOURS is None:
         raise ValueError("Configure PAUSE_TTL_HOURS for persistent runs")
@@ -77,6 +170,12 @@ async def open_graph(
         yield build_graph(
             extract,
             markets=markets,
+            jobs=jobs,
+            select=select,
+            limits=limits
+            or SearchLimits(
+                max_requests=settings.JOBS_MAX_REQUESTS, page_size=settings.JOBS_PAGE_SIZE
+            ),
             checkpointer=saver,
             fallback_verified=fallback_verified,
             pause_ttl_hours=settings.PAUSE_TTL_HOURS,
@@ -86,7 +185,11 @@ async def open_graph(
 def pending_clarification(snapshot: StateSnapshot) -> Clarification | None:
     """Inspect the latest saved state, never a caller-supplied historical checkpoint."""
     state = cast(AgentState, snapshot.values)
-    if not snapshot.next and not snapshot.interrupts and state.get("route") in ("plan", "stop"):
+    if (
+        not snapshot.next
+        and not snapshot.interrupts
+        and state.get("route") in ("plan", "stop", "analysis_ready", "no_evidence")
+    ):
         return None
 
     if snapshot.next != ("clarify",) or len(snapshot.interrupts) != 1:
@@ -102,22 +205,25 @@ def pending_clarification(snapshot: StateSnapshot) -> Clarification | None:
     return pause
 
 
-async def start(graph: CompiledStateGraph, initial: IntakeInput) -> StateSnapshot:
+async def start(graph: ResearchGraph, initial: IntakeInput) -> StateSnapshot:
     """Start a fresh run. The run ID is also the checkpoint thread ID."""
-    config: RunnableConfig = {"configurable": {"thread_id": initial["run_id"]}}
+    config: RunnableConfig = {
+        "recursion_limit": 64,
+        "configurable": {"thread_id": initial["run_id"]},
+    }
     if (await graph.aget_state(config)).values:
         raise ValueError("This run already exists")
 
-    await graph.ainvoke(initial, config)
+    await graph.ainvoke(initial, config, durability="sync", context=ActiveClock(monotonic()))
     snapshot = await graph.aget_state(config)
     pending_clarification(snapshot)
 
     return snapshot
 
 
-async def resume(graph: CompiledStateGraph, thread_id: str, payload: object) -> StateSnapshot:
+async def resume(graph: ResearchGraph, thread_id: str, payload: object) -> StateSnapshot:
     """Validate before Command so a malformed submission never writes to the saver."""
-    config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+    config: RunnableConfig = {"recursion_limit": 64, "configurable": {"thread_id": thread_id}}
     snapshot = await graph.aget_state(config)
     pause = pending_clarification(snapshot)
     if not pause:
@@ -126,7 +232,13 @@ async def resume(graph: CompiledStateGraph, thread_id: str, payload: object) -> 
     exchange = pause.validate_response(payload)
     response = {"kind": pause.kind, "pause_id": pause.pause_id, "answers": exchange.answers}
 
-    await graph.ainvoke(Command(resume={snapshot.interrupts[0].id: response}), config)
+    origin = monotonic() - snapshot.values["active_seconds"]
+    await graph.ainvoke(
+        Command(resume={snapshot.interrupts[0].id: response}),
+        config,
+        durability="sync",
+        context=ActiveClock(origin),
+    )
     result = await graph.aget_state(config)
     pending_clarification(result)
 

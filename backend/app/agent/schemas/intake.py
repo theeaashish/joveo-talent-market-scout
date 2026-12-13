@@ -182,6 +182,7 @@ class ScopeDraft(Contract):
     location: Name | None
     country: str | None
     geography: Geography
+    region: Name | None = None
     seniority: Level | None
     work_mode: Mode
     required_skills: Skills
@@ -193,6 +194,14 @@ class ScopeDraft(Contract):
 class RunProblem(Contract):
     """Terminal error descriptor explaining why intake could not proceed."""
 
-    code: Literal["UNSUPPORTED_MARKET", "MODEL_UNAVAILABLE", "NEEDS_REVISION", "BUDGET_EXHAUSTED"]
+    code: Literal[
+        "UNSUPPORTED_MARKET",
+        "MODEL_UNAVAILABLE",
+        "NEEDS_REVISION",
+        "BUDGET_EXHAUSTED",
+        "INVALID_TOOL_CALL",
+        "SOURCE_UNAVAILABLE",
+        "SEARCH_STALLED",
+    ]
     message: str
     recovery: str

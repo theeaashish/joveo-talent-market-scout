@@ -9,8 +9,18 @@ from app.agent.schemas.intake import (
     RunProblem,
     ScopeDraft,
 )
+from app.agent.schemas.search import (
+    CollectionStats,
+    FetchResult,
+    Posting,
+    SearchAttempt,
+    SearchPlan,
+    StopReason,
+    ToolSelection,
+)
 
-Route = Literal["plan", "clarify", "stop"]
+IntakeRoute = Literal["plan", "clarify", "stop"]
+Route = Literal["plan", "clarify", "stop", "analysis_ready", "no_evidence"]
 
 
 class IntakeInput(TypedDict):
@@ -43,3 +53,20 @@ class AgentState(IntakeInput, total=False):
     intake_attempts: list[Attempt]
     prompt_version: str
     route: Route
+
+
+class SearchState(AgentState):
+    """Additional channels initialized by planning before any search node runs."""
+
+    plan: SearchPlan
+    round_index: int
+    selection: ToolSelection | None
+    selection_attempts: list[Attempt]
+    selection_prompt_version: str
+    page_set: FetchResult | None
+    candidates: dict[str, Posting]
+    eligible_ids: list[str]
+    attempts: list[SearchAttempt]
+    stats: CollectionStats
+    warnings: list[str]
+    stop_reason: StopReason | None

@@ -20,6 +20,17 @@ from app.agent.schemas.intake import (
     RunProblem,
     ScopeDraft,
 )
+from app.agent.schemas.search import (
+    CollectionStats,
+    FetchResult,
+    Origin,
+    PageRecord,
+    Posting,
+    SearchAttempt,
+    SearchLimits,
+    SearchPlan,
+    ToolSelection,
+)
 from app.core.config import get_settings
 
 
@@ -84,6 +95,15 @@ async def open_checkpointer(
                 Question,
                 Exchange,
                 RunProblem,
+                CollectionStats,
+                FetchResult,
+                Origin,
+                PageRecord,
+                Posting,
+                SearchAttempt,
+                SearchLimits,
+                SearchPlan,
+                ToolSelection,
             ]
         )
         saver = AsyncPostgresSaver(conn, serde=serde)

@@ -2,7 +2,7 @@
 
 The backend service for the Research Agent. It provides the API, persistence, and operational foundation for research workflows: accepting research requests, storing research runs and their findings, and serving results to the frontend.
 
-The intake graph runs independently of FastAPI. It can stop for clarification and resume from PostgreSQL. The API currently exposes operational endpoints only.
+The research graph runs independently of FastAPI. It can stop for clarification and resume from PostgreSQL. The API currently exposes operational endpoints only.
 
 ## Stack
 
@@ -61,7 +61,7 @@ async with open_graph(get_settings(), extract, markets=markets) as graph:
     pause = pending_clarification(snapshot)
 ```
 
-A clear scope finishes at the `plan` boundary. A terminal problem finishes at `stop`. A pause contains a token, expiry, and one or two questions with no preselected answers. Keep the thread ID. After a restart, reopen the graph with the same database and market configuration and read the saved pause without sending the input again.
+With only the extractor configured, a clear scope finishes at the `plan` boundary. A terminal problem finishes at `stop`. A pause contains a token, expiry, and one or two questions with no preselected answers. Keep the thread ID. After a restart, reopen the graph with the same database and market configuration and read the saved pause without sending the input again.
 
 ```python
 async with open_graph(get_settings(), extract, markets=markets) as graph:
@@ -93,6 +93,59 @@ Plain answer strings are also accepted. Each answer must contain 1–240 charact
 
 Serialize calls for each thread. Idle time counts only toward the saved pause expiry. Expired pauses are rejected on inspection and resume. Physical cleanup and concurrent request coordination belong to the later application lifecycle. Run `uv run --locked pytest tests/test_clarification.py` to exercise the graph offline with scripted model turns and a fresh-process PostgreSQL restart test.
 
+## Search and evidence collection
+
+Supplying both a tool selector and a jobs provider extends the same graph beyond intake. The graph can pause and resume using the entry points above. Reopen it with the same providers, markets and limits when resuming. Omitting both dependencies keeps the intake-only path available. Credentials alone never start a search.
+
+### Offline verification
+
+Run `make check` with the dedicated test database. The search tests use synthetic listings, HTTPX MockTransport and scripted LangChain messages. The integration test intercepts the Gemini SDK generation method so the real LangChain binding, argument conversion, tool invocation and adapter run offline. The PostgreSQL tests commit checkpoints, reopen a saver and simulate a connection loss.
+
+### Explicit live wiring
+
+Check account activation, permitted use, remaining quota and market coverage before enabling this path. Supply a verified `markets` mapping and a fresh `IntakeInput` as above. Set the three private credentials in your environment. Running the following example can spend both Gemini and Adzuna quota.
+
+```python
+import httpx
+
+from app.agent.graph import open_graph, start
+from app.core.config import get_settings
+from app.providers.jobs.adzuna import Adzuna
+from app.providers.llm.gemini import gemini_extractor, gemini_selector
+
+settings = get_settings()
+key = settings.GEMINI_API_KEY
+if not key or not settings.ADZUNA_APP_ID or not settings.ADZUNA_APP_KEY:
+    raise ValueError("Missing research credentials")
+
+async with httpx.AsyncClient(trust_env=False) as client:
+    jobs = Adzuna(client, settings.ADZUNA_APP_ID, settings.ADZUNA_APP_KEY)
+    async with open_graph(
+        settings, gemini_extractor(key), markets=markets, jobs=jobs, select=gemini_selector(key)
+    ) as graph:
+        snapshot = await start(graph, initial)
+```
+
+**Quota.** The pending account has a reported 25 test calls. The default `JOBS_MAX_REQUESTS=1` permits one HTTP attempt per run, including retries. This deliberately limits collection during activation. It cannot enforce remaining account quota across runs. `JOBS_PAGE_SIZE=20` follows a published example. Raise either setting only after checking the account and paging behaviour. The full local policy permits 24 logical pages, 600 inspected rows and 26 HTTP attempts, including at most two retries overall and one per page. Pass an explicit `SearchLimits` to either graph constructor to override the environment profile, including tighter page, row or retry bounds. The 50-row limit is a local ceiling used in tests.
+
+### Evidence contract
+
+1. Planning freezes the resolved scope, UTC reference time, target (default 100, range 1–300), limits and up to two reviewed equivalent titles from intake. Unrecognised alternatives are dropped. No planning model call is needed.
+2. Gemini receives the remaining choices, constraints and aggregate history. It must return one `search_jobs(query, country, where, days)` call. The graph validates the exact title, country, locality (empty for a country search) and current window before dispatch. One corrective attempt is allowed. No accumulated ads or raw error messages enter selection prompts.
+3. Fetch works on a private copy of the candidate ledger. The adapter requests numbered pages over HTTPS. Local filters check complete title phrases, area, explicit region, seniority, positive skill and work-mode cues and UTC dates. Unknown hard requirements fail closed. Stable provider IDs, permitted canonical links and complete fingerprints identify duplicates. Conflicting pay is suppressed. The graph commits one bounded fetch result and installs it in the filter node.
+4. A productive query continues until target, cap, failure or budget. A valid empty page exhausts it. A repeated fingerprint or two consecutive nonempty pages with no eligible gain stall it. Short pages alone do not end a search. Expansion rechecks older candidates at 45 and 60 days before choosing another title. Local date changes never restart an exhausted sequence. A date-limited stall may continue only at an unseen page.
+5. Read `snapshot.values["route"]` after checking for a pause. At `analysis_ready`, use only the ordered `eligible_ids` to look up `candidates`. The ledger also contains rejected rows for audit and widening. `stats` reconciles raw rows with skipped, malformed, duplicate, excluded, overflow and retained counts. Exclusion reasons may overlap. `attempts` records historical gains, promotions, page fingerprints and failures. Check `stop_reason` and `warnings` before using a partial sample. `no_evidence` requires a completed valid search. At `stop`, inspect `problem`. Analysis and reporting are outside this boundary.
+
+Use `start` and `resume` for synchronous durability and the 64-step recursion limit. A run has 480 active seconds, with the last 10 reserved for finalization. Human wait time is excluded. Saver errors propagate to the caller. A failed invocation gives no assurance that in-flight pages were saved. Inspect the latest committed thread after reconnecting. Resume only a validated pending clarification. Never replay a fetch or restart the same input to reconstruct an uncertain run. The tool does not checkpoint individual pages.
+
+### Provider verification and limitations
+
+Reviewed the [Adzuna overview](https://developer.adzuna.com/overview), [listings examples](https://developer.adzuna.com/docs/search), [interactive reference](https://developer.adzuna.com/activedocs) and [terms](https://developer.adzuna.com/docs/terms_of_service). The examples document query credentials, `what`, `where`, `results_per_page`, a numbered endpoint, a results array and description snippets. The adapter requests JSON, ignores provider totals, disables redirects, caps the response at 2 MiB and uses local dates. It never follows advert links.
+
+No live account calls were made for this feature. India and US support, actual maximum page size, continuity and ranking, server date filters, creation versus indexing dates, link availability, salary units and prediction semantics remain unverified. The local window uses the reported creation timestamp as a proxy. Conservative aliases, short snippets, missing or ambiguous area fields and reposts can reduce recall or leave duplicates. No account-wide rate controller is installed. Gemini access, capacity and live tool selection still need a controlled check.
+
+Before storing real observations, processing snippets with a model or publishing samples, verify the applicable rights, retention rules and attribution requirements separately. Where applicable, credit [The Adzuna API](https://www.adzuna.co.uk/). Individual advert display has additional requirements. Keep private checkpoints and credentials out of public examples.
+
 ## Application database
 
 Use `app.db.base.Base` for mapped classes and import each class in `app/db/models/__init__.py` so Alembic can discover it. Use `get_db` for an async session and commit writes explicitly where the unit of work completes.
@@ -108,7 +161,8 @@ The API accepts an incoming `X-Request-ID` of 1–128 ASCII letters, digits, per
 | Path | Purpose |
 | --- | --- |
 | `app/main.py` | Application factory, lifespan, and middleware wiring. |
-| `app/agent/` | Intake, scope resolution, clarification, graph and checkpoint lifecycle. |
+| `app/agent/` | Intake, clarification, search, evidence and checkpoint lifecycle. |
+| `app/providers/` | Gemini and Adzuna integrations. |
 | `app/api/` | Operational health routes and the versioned API router. |
 | `app/core/` | Settings, logging, error envelope, and ASGI middleware. |
 | `app/db/` | Async engine, session dependency, declarative base, and models. |
