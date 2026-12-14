@@ -1,12 +1,13 @@
 "use client";
 
 import { Suspense, use, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { notFound } from "next/navigation";
 import { AlertCircle, Clock, MessageSquareMore } from "lucide-react";
 import { ResearchComposer } from "@/components/research/research-composer";
 import { SearchSummary } from "@/components/research/search-summary";
 import { ResearchActivity } from "@/components/research/activity";
-import { ResearchResults } from "@/components/research/research-results";
+import { ResearchPrompt } from "@/components/research/research-prompt";
 import { formatDateTime } from "@/components/research/format";
 import {
   Questionnaire,
@@ -17,6 +18,20 @@ import { useResearch } from "@/modules/research/hooks/use-research";
 import { useResumeResearch } from "@/modules/research/hooks/use-resume-research";
 import { transientFailure } from "@/modules/research/outputs";
 import { runIdSchema } from "@/modules/research/schemas";
+
+const ResearchResults = dynamic(
+  () =>
+    import("@/components/research/research-results").then(
+      (module) => module.ResearchResults,
+    ),
+  {
+    loading: () => (
+      <p role="status" className="text-sm text-ink-2">
+        Loading results…
+      </p>
+    ),
+  },
+);
 
 function ResearchLoading() {
   return (
@@ -128,12 +143,7 @@ function Status({ id }: { id: string }) {
     <div className="flex h-full min-h-0 flex-col">
       <div className="shell-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 wrap-anywhere sm:px-6 sm:pt-8">
-          <p
-            dir="auto"
-            className="ms-auto w-fit max-w-[min(42rem,90%)] rounded-2xl border border-line bg-inset px-4 py-3 text-[14.5px] leading-6 whitespace-pre-wrap text-ink"
-          >
-            {prompt}
-          </p>
+          <ResearchPrompt prompt={prompt} />
 
           {error && transientFailure(error) && (
             <div

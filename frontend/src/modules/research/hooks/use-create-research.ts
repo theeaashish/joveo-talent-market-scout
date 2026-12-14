@@ -1,14 +1,14 @@
 "use client";
 
-import { useRef } from "react";
+import { startTransition, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { ApiError } from "@/lib/api/errors";
-import { createResearch, synchronizeRun } from "../api";
+import { createResearch, seedRun } from "../api";
 import type { HiringRequest } from "../schemas";
 import { useSubmission } from "./use-submission";
 
-export function useCreateResearch() {
+export function useCreateResearch(startNavigation = startTransition) {
   const client = useQueryClient();
   const router = useRouter();
   const locked = useRef(false);
@@ -18,8 +18,9 @@ export function useCreateResearch() {
       mutationFn: ({ request, key }) => createResearch(request, key),
       async onSuccess(run) {
         locked.current = true;
-        await synchronizeRun(client, run);
-        router.push(`/research/${run.id}`);
+        const queryKey = await seedRun(client, run);
+        startNavigation(() => router.push(`/research/${run.id}`));
+        void client.invalidateQueries({ queryKey, exact: true });
       },
       onError(error) {
         if (

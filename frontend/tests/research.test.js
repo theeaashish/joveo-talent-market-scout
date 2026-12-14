@@ -106,6 +106,29 @@ test("accepted creation validates input, seeds the server ID and navigates once"
   expect(push).toHaveBeenCalledWith(`/research/${id}`);
 });
 
+test("creation opens a seeded run without waiting for an active status refetch", async () => {
+  client.setQueryData(key, queued);
+  const observer = new QueryObserver(client, {
+    ...options,
+    refetchOnMount: false,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  const refresh = Promise.withResolvers();
+  globalThis.fetch = mock()
+    .mockResolvedValueOnce(Response.json(running))
+    .mockReturnValueOnce(refresh.promise);
+  try {
+    capture(useCreateResearch).submit(queued.request);
+    await waitFor(() => push.mock.calls.length || fetch.mock.calls.length > 1);
+    expect(push).toHaveBeenCalledWith(`/research/${id}`);
+    expect(client.getQueryData(key)).toEqual(running);
+  } finally {
+    refresh.resolve(Response.json(running));
+    await settled();
+    unsubscribe();
+  }
+});
+
 test("ambiguous creation locks edits and retries the exact key and payload until replay", async () => {
   globalThis.fetch = mock()
     .mockRejectedValueOnce(new TypeError())

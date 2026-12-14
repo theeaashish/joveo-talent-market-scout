@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import {
   Briefcase,
   Calendar,
@@ -14,6 +14,7 @@ import {
   type AddMenuSection,
   type ComposerSubmitData,
 } from "@/components/ai-chat";
+import { ResearchPrompt } from "./research-prompt";
 import { ApiError } from "@/lib/api/errors";
 import { useCreateResearch } from "@/modules/research/hooks/use-create-research";
 
@@ -26,6 +27,7 @@ function appendClause(current: string, clause: string): string {
 }
 
 export function ResearchComposer({ docked = false }: { docked?: boolean }) {
+  const [navigating, startNavigation] = useTransition();
   const [value, setValue] = useState("");
   const {
     submit,
@@ -36,7 +38,7 @@ export function ResearchComposer({ docked = false }: { docked?: boolean }) {
     requiresReset,
     canRetry,
     retry,
-  } = useCreateResearch();
+  } = useCreateResearch(startNavigation);
 
   const locked = canRetry || requiresReset;
   const retryAfter =
@@ -50,6 +52,26 @@ export function ResearchComposer({ docked = false }: { docked?: boolean }) {
   const handleStartFresh = () => {
     reset();
   };
+
+  if (isPending || navigating) {
+    return (
+      <div className="absolute inset-0 z-10 overflow-y-auto bg-canvas">
+        <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 wrap-anywhere sm:px-6 sm:pt-8">
+          <ResearchPrompt prompt={value.trim().replace(/\s+/g, " ")} />
+          <p
+            role="status"
+            className="flex items-center gap-2 text-sm text-ink-2"
+          >
+            <span
+              aria-hidden
+              className="size-2 rounded-full bg-accent-ink motion-safe:animate-pulse"
+            />
+            Starting research…
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const addMenuSections: readonly AddMenuSection[] = [
     {
@@ -125,7 +147,7 @@ export function ResearchComposer({ docked = false }: { docked?: boolean }) {
         effort={DEFAULT_EFFORT}
         showModelMenu={false}
         sections={addMenuSections}
-        status={isPending ? "submitting" : isError ? "error" : "idle"}
+        status={isError ? "error" : "idle"}
         placeholder={
           docked
             ? "New search…"

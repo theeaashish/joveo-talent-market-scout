@@ -122,9 +122,14 @@ function mergeRun(current: RunView | undefined, incoming: RunView): RunView {
   return incoming;
 }
 
-export async function synchronizeRun(client: QueryClient, run: RunView) {
+export async function seedRun(client: QueryClient, run: RunView) {
   const queryKey = researchKeys.run(run.id);
   await client.cancelQueries({ queryKey, exact: true });
   client.setQueryData<RunView>(queryKey, (current) => mergeRun(current, run));
+  return queryKey;
+}
+
+export async function synchronizeRun(client: QueryClient, run: RunView) {
+  const queryKey = await seedRun(client, run);
   await client.invalidateQueries({ queryKey, exact: true });
 }

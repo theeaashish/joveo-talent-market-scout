@@ -197,7 +197,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <ThemeToggle />
           </header>
 
-          <main className="shell-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-12">
+          <main className="shell-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-12">
             {children}
           </main>
         </div>
