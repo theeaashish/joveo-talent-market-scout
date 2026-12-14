@@ -22,7 +22,12 @@ import {
 } from "./research-fixtures";
 
 const push = mock();
-mock.module("next/navigation", () => ({ useRouter: () => ({ push }) }));
+const router = { push, bfcacheId: "initial" };
+mock.module("next/navigation", () => ({ useRouter: () => router }));
+const { DashboardComposer } =
+  await import("../src/components/dashboard/dashboard-composer");
+const { ResearchComposer } =
+  await import("../src/components/research/research-composer");
 const { useCreateResearch } =
   await import("../src/modules/research/hooks/use-create-research");
 const originalFetch = globalThis.fetch;
@@ -35,6 +40,7 @@ const key = options.queryKey;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   push.mockClear();
+  router.bfcacheId = "initial";
   client.clear();
 });
 
@@ -70,6 +76,20 @@ function failure(status, code) {
     { status },
   );
 }
+
+test("a fresh dashboard visit remounts the composer while rerenders preserve drafts", () => {
+  function composerKey() {
+    const content = capture(DashboardComposer).props.children;
+    return content.props.children.find(
+      (child) => child.type === ResearchComposer,
+    ).key;
+  }
+
+  const initialKey = composerKey();
+  expect(composerKey()).toBe(initialKey);
+  router.bfcacheId = "new-research";
+  expect(composerKey()).not.toBe(initialKey);
+});
 
 test("accepted creation validates input, seeds the server ID and navigates once", async () => {
   globalThis.fetch = mock(async () => Response.json(queued, { status: 202 }));
