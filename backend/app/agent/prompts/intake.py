@@ -29,8 +29,8 @@ For the remaining fields interpret the effective request. Structured values (inc
 any and empty skills) override prose. Specific answers override only their own field.
 Preserve earlier resolutions. Re-evaluate conflicts. Mark broad, vague or multiple
 effective roles ambiguous_role. Give up to two equivalent titles for a clear role,
-never broader disciplines. For effective location give ISO alpha-2 country whenever clear from the request or
-prior context (e.g. Texas -> US, Austin after Texas -> US), quote the city or region as
+never broader disciplines. For effective location give ISO alpha-2 country whenever clear from the
+request or prior context (e.g. Texas -> US, Austin after Texas -> US), quote the city or region as
 locality, null for country alone. Use region for a state unless explicitly statewide. Mark
 ambiguous places, multiple markets or inconsistent places ambiguous. Remote is not a place.
 Never retain an old city after a location change. List fields with remaining incompatible
@@ -39,8 +39,8 @@ constraints or unfulfilled requirements in incompatible. Never decide market sup
 For each unresolved field include suggestions with 2-4 distinct, short selectable
 answers. Prefer the user's alternatives. Otherwise give relevant concrete examples,
 such as related disciplines or cities with state/country within the named region (e.g. Austin, TX).
-Use supported markets for examples only. After a vague answer offer more specific choices. Do not suggest
-Other, defaults or vague answers. Never treat suggestions as user intent."""
+Use supported markets for examples only. After a vague answer offer more specific choices. Do not
+suggest Other, defaults or vague answers. Never treat suggestions as user intent."""
 
 
 @dataclass(frozen=True)
