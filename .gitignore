@@ -10,6 +10,10 @@ secrets/
 
 # Confidential documents
 *.pdf
+/docs/BACKEND_SPEC.md
+/docs/IMPLEMENTATION_PLAN.md
+/docs/PRD.md
+/docs/TEST_SPEC.md
 
 # Frontend artifacts
 frontend/node_modules/
@@ -36,5 +40,6 @@ htmlcov/
 coverage.xml
 
 # General
+.impeccable/
 .DS_Store
 *.log

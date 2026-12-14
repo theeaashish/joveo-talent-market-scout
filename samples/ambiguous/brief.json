@@ -1,0 +1,847 @@
+{
+  "kind": "brief",
+  "as_of": "2026-12-14T07:05:18.040610Z",
+  "scope": {
+    "role": "Software Engineer",
+    "region": null,
+    "country": "IN",
+    "location": "pune",
+    "geography": "city",
+    "overrides": {},
+    "seniority": null,
+    "work_mode": "any",
+    "provenance": {
+      "role": "clarification",
+      "currency": "native",
+      "location": "prose",
+      "work_mode": "default",
+      "required_skills": "prose"
+    },
+    "required_skills": [],
+    "candidate_titles": [
+      "Software Engineer"
+    ],
+    "preferred_skills": [],
+    "currency_decision": {
+      "native": "INR",
+      "origin": "native",
+      "mismatch": false,
+      "selected": "INR",
+      "requested": null
+    }
+  },
+  "run_id": "c1b85e1d-da2e-4f43-9b3f-a0c5d4d48744",
+  "metrics": {
+    "a": 104,
+    "c": 0,
+    "d": 5,
+    "f": 19,
+    "h": 36,
+    "j": 15,
+    "k": 104,
+    "l": 3,
+    "n": 104,
+    "r": 19,
+    "q1": null,
+    "q3": null,
+    "median": null,
+    "period": "year",
+    "skills": [
+      {
+        "name": "Java",
+        "count": 5,
+        "fact_id": "skill.java"
+      },
+      {
+        "name": "Python",
+        "count": 4,
+        "fact_id": "skill.python"
+      },
+      {
+        "name": "C#",
+        "count": 3,
+        "fact_id": "skill.6323"
+      },
+      {
+        "name": "C++",
+        "count": 3,
+        "fact_id": "skill.632b2b"
+      },
+      {
+        "name": "Django",
+        "count": 3,
+        "fact_id": "skill.django"
+      }
+    ],
+    "titles": [
+      {
+        "name": "Software Engineer",
+        "count": 104,
+        "fact_id": "title.1"
+      }
+    ],
+    "currency": "INR",
+    "employers": [
+      {
+        "name": "Qualys",
+        "count": 15,
+        "fact_id": "employer.1"
+      },
+      {
+        "name": "Mastercard",
+        "count": 10,
+        "fact_id": "employer.2"
+      },
+      {
+        "name": "Kaseya",
+        "count": 7,
+        "fact_id": "employer.3"
+      },
+      {
+        "name": "Global Payment Holding Company",
+        "count": 4,
+        "fact_id": "employer.4"
+      },
+      {
+        "name": "Avaloq",
+        "count": 3,
+        "fact_id": "employer.5"
+      }
+    ],
+    "disclosure": "4.8",
+    "unavailable": {
+      "pay": "No verified comparable amounts in the selected currency."
+    },
+    "unknown_dates": 0,
+    "missing_employers": 0,
+    "distinct_employers": 49,
+    "newest_age_seconds": 65810
+  },
+  "outlook": {
+    "basis": "planning_assumption",
+    "label": "Competitive",
+    "reason": "Neutral planning assumption due to unknown ordering at the target. Pay guidance is weak.",
+    "fact_ids": [
+      "volume",
+      "recent",
+      "fortnight",
+      "previous",
+      "advertisers",
+      "pay"
+    ],
+    "confidence": "Low"
+  },
+  "summary": [
+    {
+      "text": "The search found 104 matching Software Engineer adverts in pune, IN over 45 days.",
+      "fact_ids": [
+        "volume"
+      ]
+    },
+    {
+      "text": "Collect more comparable, varied pay evidence before setting a band.",
+      "fact_ids": [
+        "pay"
+      ]
+    }
+  ],
+  "insights": [
+    {
+      "id": "volume",
+      "text": "104 unique adverts matched. 49 distinct employers were identified and 0 adverts lacked an employer.",
+      "reasons": [
+        "VOLUME_HIGH"
+      ],
+      "fact_ids": [
+        "volume"
+      ],
+      "dimension": "demand",
+      "base_count": 104,
+      "confidence": "High",
+      "support_count": 104
+    },
+    {
+      "id": "recent",
+      "text": "19 of 104 dated adverts appeared in the last seven days. 0 undated, newest age 65810 seconds.",
+      "reasons": [
+        "RECENT_HIGH",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "recent"
+      ],
+      "dimension": "demand",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 19
+    },
+    {
+      "id": "employer.1",
+      "text": "Qualys appeared in 15 of 104 adverts.",
+      "reasons": [
+        "EMPLOYER_HIGH",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.1"
+      ],
+      "dimension": "demand",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 15
+    },
+    {
+      "id": "employer.2",
+      "text": "Mastercard appeared in 10 of 104 adverts.",
+      "reasons": [
+        "EMPLOYER_HIGH",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.2"
+      ],
+      "dimension": "demand",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 10
+    },
+    {
+      "id": "employer.3",
+      "text": "Kaseya appeared in 7 of 104 adverts.",
+      "reasons": [
+        "EMPLOYER_MEDIUM",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.3"
+      ],
+      "dimension": "demand",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 7
+    },
+    {
+      "id": "employer.4",
+      "text": "Global Payment Holding Company appeared in 4 of 104 adverts.",
+      "reasons": [
+        "EMPLOYER_MEDIUM",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.4"
+      ],
+      "dimension": "demand",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 4
+    },
+    {
+      "id": "employer.5",
+      "text": "Avaloq appeared in 3 of 104 adverts.",
+      "reasons": [
+        "EMPLOYER_MEDIUM",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.5"
+      ],
+      "dimension": "demand",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 3
+    },
+    {
+      "id": "disclosure",
+      "text": "5 of 104 adverts disclosed pay (4.8%).",
+      "reasons": [
+        "DISCLOSURE_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "disclosure"
+      ],
+      "dimension": "compensation",
+      "base_count": 104,
+      "confidence": "Low",
+      "support_count": 5
+    },
+    {
+      "id": "pay",
+      "text": "No verified comparable amounts in the selected currency.",
+      "reasons": [
+        "PAY_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "pay"
+      ],
+      "dimension": "compensation",
+      "base_count": 104,
+      "confidence": "Low",
+      "support_count": 0
+    },
+    {
+      "id": "analysis",
+      "text": "Skills assessed for 104 of 104 adverts. ",
+      "reasons": [
+        "VOLUME_HIGH",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "analysis"
+      ],
+      "dimension": "skills",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 104
+    },
+    {
+      "id": "skill.java",
+      "text": "Java appeared in 5 of 104 analysed adverts.",
+      "reasons": [
+        "SKILL_MEDIUM",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.java"
+      ],
+      "dimension": "skills",
+      "base_count": 104,
+      "confidence": "Medium",
+      "support_count": 5
+    },
+    {
+      "id": "skill.python",
+      "text": "Python appeared in 4 of 104 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.python"
+      ],
+      "dimension": "skills",
+      "base_count": 104,
+      "confidence": "Low",
+      "support_count": 4
+    },
+    {
+      "id": "skill.6323",
+      "text": "C# appeared in 3 of 104 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.6323"
+      ],
+      "dimension": "skills",
+      "base_count": 104,
+      "confidence": "Low",
+      "support_count": 3
+    },
+    {
+      "id": "skill.632b2b",
+      "text": "C++ appeared in 3 of 104 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.632b2b"
+      ],
+      "dimension": "skills",
+      "base_count": 104,
+      "confidence": "Low",
+      "support_count": 3
+    },
+    {
+      "id": "skill.django",
+      "text": "Django appeared in 3 of 104 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.django"
+      ],
+      "dimension": "skills",
+      "base_count": 104,
+      "confidence": "Low",
+      "support_count": 3
+    }
+  ],
+  "run_notes": {
+    "a": 104,
+    "n": 104,
+    "plan": {
+      "role": "Software Engineer",
+      "as_of": "2026-12-14T07:05:18.040610Z",
+      "limits": {
+        "max_rows": 600,
+        "max_pages": 24,
+        "page_size": 50,
+        "max_retries": 2,
+        "max_requests": 6
+      },
+      "region": null,
+      "source": "adzuna",
+      "target": 100,
+      "country": "IN",
+      "location": "pune",
+      "variants": [],
+      "geography": "city",
+      "seniority": null,
+      "work_mode": "any",
+      "windows_days": [
+        30,
+        45,
+        60
+      ],
+      "required_skills": [],
+      "preferred_skills": [],
+      "currency_decision": {
+        "native": "INR",
+        "origin": "native",
+        "mismatch": false,
+        "selected": "INR",
+        "requested": null
+      }
+    },
+    "stats": {
+      "raw": 300,
+      "pages": 6,
+      "skipped": 0,
+      "excluded": 194,
+      "overflow": 0,
+      "requests": 6,
+      "retained": 104,
+      "malformed": 0,
+      "duplicates": 2,
+      "exclusions": {
+        "role": 22,
+        "too_old": 187
+      }
+    },
+    "usage": [
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "intake",
+        "outcome": "valid",
+        "seconds": 2.534411081000144,
+        "reserved": 6574,
+        "input_tokens": 610,
+        "output_tokens": 195,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "intake",
+        "outcome": "valid",
+        "seconds": 1.118754932000229,
+        "reserved": 6607,
+        "input_tokens": 616,
+        "output_tokens": 99,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "selection",
+        "outcome": "valid",
+        "seconds": 0.9131591990008019,
+        "reserved": 2214,
+        "input_tokens": 254,
+        "output_tokens": 35,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b001",
+        "outcome": "valid",
+        "seconds": 3.404528920998928,
+        "reserved": 16840,
+        "input_tokens": 2825,
+        "output_tokens": 1628,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b002",
+        "outcome": "valid",
+        "seconds": 3.7108429609997984,
+        "reserved": 16686,
+        "input_tokens": 2761,
+        "output_tokens": 1538,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b003",
+        "outcome": "valid",
+        "seconds": 3.886769703000027,
+        "reserved": 16706,
+        "input_tokens": 2871,
+        "output_tokens": 1545,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b004",
+        "outcome": "valid",
+        "seconds": 3.3266844259997015,
+        "reserved": 16744,
+        "input_tokens": 2877,
+        "output_tokens": 1639,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b005",
+        "outcome": "valid",
+        "seconds": 2.5096494689987594,
+        "reserved": 16860,
+        "input_tokens": 2935,
+        "output_tokens": 871,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b006",
+        "outcome": "valid",
+        "seconds": 1.0900849429999653,
+        "reserved": 6095,
+        "input_tokens": 729,
+        "output_tokens": 315,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "composition",
+        "outcome": "valid",
+        "seconds": 1.0973472189998574,
+        "reserved": 4783,
+        "input_tokens": 775,
+        "output_tokens": 180,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      }
+    ],
+    "failed": {},
+    "request": {
+      "request_text": "Hey research about engineering job in pune"
+    },
+    "skipped": {},
+    "attempts": [
+      {
+        "days": 30,
+        "pages": [
+          {
+            "raw": 50,
+            "gain": 9,
+            "page": 1,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 40,
+            "malformed": 0,
+            "duplicates": 1,
+            "exclusions": {
+              "too_old": 40
+            },
+            "fingerprint": "96a4108f874a970df1cafed30fc912cb7fbecfa5c66a3781e85aba0fba2c6234"
+          },
+          {
+            "raw": 50,
+            "gain": 14,
+            "page": 2,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 30,
+            "malformed": 0,
+            "duplicates": 1,
+            "exclusions": {
+              "role": 5,
+              "too_old": 35
+            },
+            "fingerprint": "67586fe6d3e30917e4ad00bbd07fc990d939d4547aa80119c80e092bd5320ab1"
+          },
+          {
+            "raw": 50,
+            "gain": 18,
+            "page": 3,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 30,
+            "malformed": 0,
+            "duplicates": 0,
+            "exclusions": {
+              "role": 2,
+              "too_old": 30
+            },
+            "fingerprint": "a7a94e96b4056a84bc54e738b540a47979c77a6054bd016d8b397866c512a5f5"
+          },
+          {
+            "raw": 50,
+            "gain": 10,
+            "page": 4,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 39,
+            "malformed": 0,
+            "duplicates": 0,
+            "exclusions": {
+              "role": 1,
+              "too_old": 40
+            },
+            "fingerprint": "0e2ea1e803e2a26178975f73624d7c640b7b1a25b4492bc68e45a220bc5aad87"
+          },
+          {
+            "raw": 50,
+            "gain": 14,
+            "page": 5,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 31,
+            "malformed": 0,
+            "duplicates": 0,
+            "exclusions": {
+              "role": 5,
+              "too_old": 35
+            },
+            "fingerprint": "f74cbeff875ebdad9cd2e2229764d57993563eab8c5a33541c429228caa16bb4"
+          },
+          {
+            "raw": 50,
+            "gain": 11,
+            "page": 6,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 30,
+            "malformed": 0,
+            "duplicates": 0,
+            "exclusions": {
+              "role": 9,
+              "too_old": 35
+            },
+            "fingerprint": "8c53027adc1f3c6d707c541d11dbec81328011896238b1bdfc7392a22d2c9c44"
+          }
+        ],
+        "outcome": "budget",
+        "promoted": 0,
+        "selection": {
+          "days": 30,
+          "query": "Software Engineer",
+          "where": "pune",
+          "country": "IN"
+        },
+        "round_index": 0
+      },
+      {
+        "days": 45,
+        "pages": [],
+        "outcome": "local",
+        "promoted": 28,
+        "selection": null,
+        "round_index": 1
+      }
+    ],
+    "fallback": false,
+    "ordering": "unverified",
+    "versions": {
+      "scope": "intake-v3",
+      "report": "brief-v1",
+      "salary": "v1",
+      "aliases": "v1",
+      "analysis": "analysis-v2",
+      "selection": "search-v1"
+    },
+    "warnings": [
+      "RANKING_UNKNOWN",
+      "INCOMPLETE_SNIPPETS"
+    ],
+    "exchanges": [
+      {
+        "answers": {
+          "q1": "Software Engineer"
+        },
+        "pause_id": "82c9b5d6-a6ff-5e2e-b73a-dcf442b8cfe2",
+        "questions": [
+          {
+            "id": "q1",
+            "text": "Which specific role or discipline do you mean by “engineering job”?",
+            "field": "role",
+            "options": [
+              "Software Engineer",
+              "Data Engineer",
+              "DevOps Engineer",
+              "QA Engineer",
+              "Other"
+            ]
+          }
+        ]
+      }
+    ],
+    "truncated": [],
+    "limitations": [
+      "One provider's dated sample may include reposts and indexing dates.",
+      "Advert activity cannot establish candidate scarcity, supply or time to hire.",
+      "Disclosure is a lower bound. Missing skill mentions do not rule out requirements.",
+      "Pay uses advertised midpoints or exact amounts. No exchange rates are applied.",
+      "Some descriptions were incomplete. Pay and skills may be omitted.",
+      "The provider's ordering may bias a sample cut at the target.",
+      "Pay excluded for 99 adverts (NO_VERIFIED_AMOUNT).",
+      "Pay excluded for 5 adverts (UNKNOWN_UNIT)."
+    ],
+    "stop_reason": "TARGET_MET",
+    "incomplete_snippets": [
+      "p0001",
+      "p0002",
+      "p0007",
+      "p0009",
+      "p0015",
+      "p0017",
+      "p0019",
+      "p0026",
+      "p0028",
+      "p0029",
+      "p0031",
+      "p0033",
+      "p0048",
+      "p0049",
+      "p0050",
+      "p0053",
+      "p0054",
+      "p0055",
+      "p0059",
+      "p0067",
+      "p0068",
+      "p0069",
+      "p0070",
+      "p0076",
+      "p0078",
+      "p0080",
+      "p0084",
+      "p0086",
+      "p0090",
+      "p0091",
+      "p0093",
+      "p0096",
+      "p0101",
+      "p0102",
+      "p0103",
+      "p0105",
+      "p0106",
+      "p0109",
+      "p0110",
+      "p0112",
+      "p0113",
+      "p0117",
+      "p0118",
+      "p0119",
+      "p0120",
+      "p0121",
+      "p0125",
+      "p0126",
+      "p0127",
+      "p0128",
+      "p0129",
+      "p0133",
+      "p0134",
+      "p0138",
+      "p0139",
+      "p0145",
+      "p0147",
+      "p0149",
+      "p0150",
+      "p0152",
+      "p0153",
+      "p0157",
+      "p0160",
+      "p0161",
+      "p0163",
+      "p0164",
+      "p0174",
+      "p0177",
+      "p0204",
+      "p0205",
+      "p0207",
+      "p0208",
+      "p0209",
+      "p0213",
+      "p0214",
+      "p0215",
+      "p0216",
+      "p0220",
+      "p0223",
+      "p0225",
+      "p0226",
+      "p0229",
+      "p0235",
+      "p0238",
+      "p0239",
+      "p0242",
+      "p0244",
+      "p0247",
+      "p0250",
+      "p0253",
+      "p0257",
+      "p0259",
+      "p0260",
+      "p0261",
+      "p0262",
+      "p0268",
+      "p0275",
+      "p0281",
+      "p0282",
+      "p0286",
+      "p0287",
+      "p0289",
+      "p0292",
+      "p0294"
+    ]
+  },
+  "attribution": "[The Adzuna API](https://www.adzuna.co.uk/)",
+  "policy_version": 1,
+  "schema_version": 1,
+  "recommendations": {
+    "band": null,
+    "title": "Software Engineer",
+    "skills": [
+      "Java",
+      "Python",
+      "C#"
+    ],
+    "reasons": [
+      "Collect more comparable, varied pay evidence before setting a band."
+    ],
+    "fact_ids": [
+      "title.1",
+      "pay",
+      "skill.java",
+      "skill.python",
+      "skill.6323"
+    ]
+  }
+}

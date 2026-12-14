@@ -1,0 +1,22 @@
+[
+  {
+    "answers": {
+      "q1": "Software Engineer"
+    },
+    "pause_id": "82c9b5d6-a6ff-5e2e-b73a-dcf442b8cfe2",
+    "questions": [
+      {
+        "id": "q1",
+        "text": "Which specific role or discipline do you mean by “engineering job”?",
+        "field": "role",
+        "options": [
+          "Software Engineer",
+          "Data Engineer",
+          "DevOps Engineer",
+          "QA Engineer",
+          "Other"
+        ]
+      }
+    ]
+  }
+]

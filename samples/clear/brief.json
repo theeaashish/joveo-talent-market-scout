@@ -1,0 +1,800 @@
+{
+  "kind": "brief",
+  "as_of": "2026-12-14T05:31:25.326075Z",
+  "scope": {
+    "role": "Software Engineers",
+    "region": null,
+    "country": "IN",
+    "location": "Bengaluru",
+    "geography": "city",
+    "overrides": {},
+    "seniority": null,
+    "work_mode": "any",
+    "provenance": {
+      "role": "prose",
+      "currency": "prose",
+      "location": "prose",
+      "work_mode": "default",
+      "required_skills": "prose"
+    },
+    "required_skills": [],
+    "candidate_titles": [
+      "Software Engineer"
+    ],
+    "preferred_skills": [],
+    "currency_decision": {
+      "native": "INR",
+      "origin": "prose",
+      "mismatch": false,
+      "selected": "INR",
+      "requested": "INR"
+    }
+  },
+  "run_id": "0dc162c6-d84a-4d77-a398-6b769fdca3ca",
+  "metrics": {
+    "a": 115,
+    "c": 0,
+    "d": 8,
+    "f": 37,
+    "h": 68,
+    "j": 12,
+    "k": 115,
+    "l": 15,
+    "n": 115,
+    "r": 37,
+    "q1": null,
+    "q3": null,
+    "median": null,
+    "period": "year",
+    "skills": [
+      {
+        "name": "AI",
+        "count": 6,
+        "fact_id": "skill.ai"
+      },
+      {
+        "name": "C++",
+        "count": 4,
+        "fact_id": "skill.632b2b"
+      },
+      {
+        "name": "PostgreSQL",
+        "count": 4,
+        "fact_id": "skill.postgresql"
+      },
+      {
+        "name": "Python",
+        "count": 4,
+        "fact_id": "skill.python"
+      },
+      {
+        "name": "C",
+        "count": 3,
+        "fact_id": "skill.c"
+      }
+    ],
+    "titles": [
+      {
+        "name": "Software Engineers",
+        "count": 115,
+        "fact_id": "title.1"
+      }
+    ],
+    "currency": "INR",
+    "employers": [
+      {
+        "name": "Cisco",
+        "count": 58,
+        "fact_id": "employer.1"
+      },
+      {
+        "name": "Trigent Software Private Limited",
+        "count": 7,
+        "fact_id": "employer.2"
+      },
+      {
+        "name": "Smiths Detection",
+        "count": 5,
+        "fact_id": "employer.3"
+      },
+      {
+        "name": "Eurofins GSC IT DC",
+        "count": 4,
+        "fact_id": "employer.4"
+      },
+      {
+        "name": "Epsilon",
+        "count": 3,
+        "fact_id": "employer.5"
+      }
+    ],
+    "disclosure": "7.0",
+    "unavailable": {
+      "pay": "No verified comparable amounts in the selected currency."
+    },
+    "unknown_dates": 0,
+    "missing_employers": 0,
+    "distinct_employers": 36,
+    "newest_age_seconds": 25285
+  },
+  "outlook": {
+    "basis": "planning_assumption",
+    "label": "Competitive",
+    "reason": "Neutral planning assumption due to unknown ordering at the target. Pay guidance is weak.",
+    "fact_ids": [
+      "volume",
+      "recent",
+      "fortnight",
+      "previous",
+      "advertisers",
+      "pay"
+    ],
+    "confidence": "Low"
+  },
+  "summary": [
+    {
+      "text": "The search found 115 matching Software Engineers adverts in Bengaluru, IN over 30 days.",
+      "fact_ids": [
+        "volume"
+      ]
+    },
+    {
+      "text": "Collect more comparable, varied pay evidence before setting a band.",
+      "fact_ids": [
+        "pay"
+      ]
+    }
+  ],
+  "insights": [
+    {
+      "id": "volume",
+      "text": "115 unique adverts matched. 36 distinct employers were identified and 0 adverts lacked an employer.",
+      "reasons": [
+        "VOLUME_HIGH"
+      ],
+      "fact_ids": [
+        "volume"
+      ],
+      "dimension": "demand",
+      "base_count": 115,
+      "confidence": "High",
+      "support_count": 115
+    },
+    {
+      "id": "recent",
+      "text": "37 of 115 dated adverts appeared in the last seven days. 0 undated, newest age 25285 seconds.",
+      "reasons": [
+        "RECENT_HIGH",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "recent"
+      ],
+      "dimension": "demand",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 37
+    },
+    {
+      "id": "employer.1",
+      "text": "Cisco appeared in 58 of 115 adverts.",
+      "reasons": [
+        "EMPLOYER_HIGH",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.1"
+      ],
+      "dimension": "demand",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 58
+    },
+    {
+      "id": "employer.2",
+      "text": "Trigent Software Private Limited appeared in 7 of 115 adverts.",
+      "reasons": [
+        "EMPLOYER_MEDIUM",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.2"
+      ],
+      "dimension": "demand",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 7
+    },
+    {
+      "id": "employer.3",
+      "text": "Smiths Detection appeared in 5 of 115 adverts.",
+      "reasons": [
+        "EMPLOYER_MEDIUM",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.3"
+      ],
+      "dimension": "demand",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 5
+    },
+    {
+      "id": "employer.4",
+      "text": "Eurofins GSC IT DC appeared in 4 of 115 adverts.",
+      "reasons": [
+        "EMPLOYER_MEDIUM",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.4"
+      ],
+      "dimension": "demand",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 4
+    },
+    {
+      "id": "employer.5",
+      "text": "Epsilon appeared in 3 of 115 adverts.",
+      "reasons": [
+        "EMPLOYER_MEDIUM",
+        "RANKING_UNKNOWN"
+      ],
+      "fact_ids": [
+        "employer.5"
+      ],
+      "dimension": "demand",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 3
+    },
+    {
+      "id": "disclosure",
+      "text": "8 of 115 adverts disclosed pay (7.0%).",
+      "reasons": [
+        "DISCLOSURE_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "disclosure"
+      ],
+      "dimension": "compensation",
+      "base_count": 115,
+      "confidence": "Low",
+      "support_count": 8
+    },
+    {
+      "id": "pay",
+      "text": "No verified comparable amounts in the selected currency.",
+      "reasons": [
+        "PAY_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "pay"
+      ],
+      "dimension": "compensation",
+      "base_count": 115,
+      "confidence": "Low",
+      "support_count": 0
+    },
+    {
+      "id": "analysis",
+      "text": "Skills assessed for 115 of 115 adverts. ",
+      "reasons": [
+        "VOLUME_HIGH",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "analysis"
+      ],
+      "dimension": "skills",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 115
+    },
+    {
+      "id": "skill.ai",
+      "text": "AI appeared in 6 of 115 analysed adverts.",
+      "reasons": [
+        "SKILL_MEDIUM",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.ai"
+      ],
+      "dimension": "skills",
+      "base_count": 115,
+      "confidence": "Medium",
+      "support_count": 6
+    },
+    {
+      "id": "skill.632b2b",
+      "text": "C++ appeared in 4 of 115 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.632b2b"
+      ],
+      "dimension": "skills",
+      "base_count": 115,
+      "confidence": "Low",
+      "support_count": 4
+    },
+    {
+      "id": "skill.postgresql",
+      "text": "PostgreSQL appeared in 4 of 115 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.postgresql"
+      ],
+      "dimension": "skills",
+      "base_count": 115,
+      "confidence": "Low",
+      "support_count": 4
+    },
+    {
+      "id": "skill.python",
+      "text": "Python appeared in 4 of 115 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.python"
+      ],
+      "dimension": "skills",
+      "base_count": 115,
+      "confidence": "Low",
+      "support_count": 4
+    },
+    {
+      "id": "skill.c",
+      "text": "C appeared in 3 of 115 analysed adverts.",
+      "reasons": [
+        "SKILL_LOW",
+        "RANKING_UNKNOWN",
+        "INCOMPLETE_SNIPPETS"
+      ],
+      "fact_ids": [
+        "skill.c"
+      ],
+      "dimension": "skills",
+      "base_count": 115,
+      "confidence": "Low",
+      "support_count": 3
+    }
+  ],
+  "run_notes": {
+    "a": 115,
+    "n": 115,
+    "plan": {
+      "role": "Software Engineers",
+      "as_of": "2026-12-14T05:31:25.326075Z",
+      "limits": {
+        "max_rows": 600,
+        "max_pages": 24,
+        "page_size": 50,
+        "max_retries": 2,
+        "max_requests": 6
+      },
+      "region": null,
+      "source": "adzuna",
+      "target": 100,
+      "country": "IN",
+      "location": "Bengaluru",
+      "variants": [],
+      "geography": "city",
+      "seniority": null,
+      "work_mode": "any",
+      "windows_days": [
+        30,
+        45,
+        60
+      ],
+      "required_skills": [],
+      "preferred_skills": [],
+      "currency_decision": {
+        "native": "INR",
+        "origin": "prose",
+        "mismatch": false,
+        "selected": "INR",
+        "requested": "INR"
+      }
+    },
+    "stats": {
+      "raw": 250,
+      "pages": 5,
+      "skipped": 0,
+      "excluded": 128,
+      "overflow": 0,
+      "requests": 5,
+      "retained": 115,
+      "malformed": 0,
+      "duplicates": 7,
+      "exclusions": {
+        "role": 4,
+        "too_old": 124
+      }
+    },
+    "usage": [
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "intake",
+        "outcome": "valid",
+        "seconds": 1.5884768289997737,
+        "reserved": 6758,
+        "input_tokens": 629,
+        "output_tokens": 140,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "selection",
+        "outcome": "valid",
+        "seconds": 0.9581490529999428,
+        "reserved": 2221,
+        "input_tokens": 254,
+        "output_tokens": 35,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b001",
+        "outcome": "valid",
+        "seconds": 4.222468173999914,
+        "reserved": 16824,
+        "input_tokens": 2718,
+        "output_tokens": 1570,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b002",
+        "outcome": "valid",
+        "seconds": 3.0707093519995396,
+        "reserved": 16548,
+        "input_tokens": 2815,
+        "output_tokens": 885,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b003",
+        "outcome": "valid",
+        "seconds": 3.9558503150001343,
+        "reserved": 16515,
+        "input_tokens": 2777,
+        "output_tokens": 1619,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b004",
+        "outcome": "valid",
+        "seconds": 2.5495436649998737,
+        "reserved": 16548,
+        "input_tokens": 2797,
+        "output_tokens": 894,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b005",
+        "outcome": "valid",
+        "seconds": 3.1136842969999634,
+        "reserved": 16505,
+        "input_tokens": 2715,
+        "output_tokens": 1546,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "b006",
+        "outcome": "valid",
+        "seconds": 3.677702741999383,
+        "reserved": 13236,
+        "input_tokens": 2072,
+        "output_tokens": 1406,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "stage": "composition",
+        "outcome": "valid",
+        "seconds": 1.483533184999942,
+        "reserved": 4804,
+        "input_tokens": 772,
+        "output_tokens": 174,
+        "quota_exhausted": false,
+        "thinking_tokens": null
+      }
+    ],
+    "failed": {},
+    "request": {
+      "request_text": "Research the current hiring market for Software Engineers in Bengaluru, India. Analyze recent job postings across all seniority levels. Identify hiring demand, salary ranges in INR, top employers, frequently requested technical skills, and hiring trends. Do not apply any mandatory skill filters. Provide evidence-based hiring recommendations."
+    },
+    "skipped": {},
+    "attempts": [
+      {
+        "days": 30,
+        "pages": [
+          {
+            "raw": 50,
+            "gain": 22,
+            "page": 1,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 27,
+            "malformed": 0,
+            "duplicates": 0,
+            "exclusions": {
+              "role": 1,
+              "too_old": 27
+            },
+            "fingerprint": "ecc51c43472e6aeec06dbd582f597dd5f0f885a6f9e73f10553336e3812b1ff2"
+          },
+          {
+            "raw": 50,
+            "gain": 23,
+            "page": 2,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 25,
+            "malformed": 0,
+            "duplicates": 2,
+            "exclusions": {
+              "too_old": 25
+            },
+            "fingerprint": "88dced53242963fbc41e817289f06398b045119c8117d458cef71272cb5cbe26"
+          },
+          {
+            "raw": 50,
+            "gain": 27,
+            "page": 3,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 21,
+            "malformed": 0,
+            "duplicates": 2,
+            "exclusions": {
+              "too_old": 21
+            },
+            "fingerprint": "044812d597e8987c6dafab1fa23ccfb8a3a1d3916efc12843916cde816a5eb5e"
+          },
+          {
+            "raw": 50,
+            "gain": 8,
+            "page": 4,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 42,
+            "malformed": 0,
+            "duplicates": 0,
+            "exclusions": {
+              "too_old": 42
+            },
+            "fingerprint": "f33faa7ff4cd98cb08be3c2c8098325ddd05cc37502de77abd5fb26b4fadbb24"
+          },
+          {
+            "raw": 50,
+            "gain": 35,
+            "page": 5,
+            "skipped": 0,
+            "failures": [],
+            "requests": 1,
+            "date_only": 9,
+            "malformed": 0,
+            "duplicates": 3,
+            "exclusions": {
+              "role": 3,
+              "too_old": 9
+            },
+            "fingerprint": "412806c23a60e4c291171f2ddc659cd10bc507e43b01e6393e0b318ed11701f6"
+          }
+        ],
+        "outcome": "target",
+        "promoted": 0,
+        "selection": {
+          "days": 30,
+          "query": "Software Engineers",
+          "where": "Bengaluru",
+          "country": "IN"
+        },
+        "round_index": 0
+      }
+    ],
+    "fallback": false,
+    "ordering": "unverified",
+    "versions": {
+      "scope": "intake-v3",
+      "report": "brief-v1",
+      "salary": "v1",
+      "aliases": "v1",
+      "analysis": "analysis-v2",
+      "selection": "search-v1"
+    },
+    "warnings": [
+      "RANKING_UNKNOWN",
+      "INCOMPLETE_SNIPPETS"
+    ],
+    "exchanges": [],
+    "truncated": [],
+    "limitations": [
+      "One provider's dated sample may include reposts and indexing dates.",
+      "Advert activity cannot establish candidate scarcity, supply or time to hire.",
+      "Disclosure is a lower bound. Missing skill mentions do not rule out requirements.",
+      "Pay uses advertised midpoints or exact amounts. No exchange rates are applied.",
+      "Some descriptions were incomplete. Pay and skills may be omitted.",
+      "The provider's ordering may bias a sample cut at the target.",
+      "Pay excluded for 107 adverts (NO_VERIFIED_AMOUNT).",
+      "Pay excluded for 8 adverts (UNKNOWN_UNIT)."
+    ],
+    "stop_reason": "TARGET_MET",
+    "incomplete_snippets": [
+      "p0001",
+      "p0003",
+      "p0004",
+      "p0005",
+      "p0006",
+      "p0007",
+      "p0010",
+      "p0013",
+      "p0014",
+      "p0016",
+      "p0020",
+      "p0021",
+      "p0022",
+      "p0026",
+      "p0027",
+      "p0029",
+      "p0034",
+      "p0036",
+      "p0040",
+      "p0043",
+      "p0049",
+      "p0050",
+      "p0054",
+      "p0056",
+      "p0060",
+      "p0061",
+      "p0062",
+      "p0063",
+      "p0064",
+      "p0065",
+      "p0069",
+      "p0071",
+      "p0075",
+      "p0076",
+      "p0077",
+      "p0080",
+      "p0082",
+      "p0083",
+      "p0084",
+      "p0085",
+      "p0089",
+      "p0091",
+      "p0093",
+      "p0097",
+      "p0098",
+      "p0099",
+      "p0100",
+      "p0101",
+      "p0103",
+      "p0105",
+      "p0106",
+      "p0107",
+      "p0108",
+      "p0109",
+      "p0111",
+      "p0112",
+      "p0113",
+      "p0114",
+      "p0115",
+      "p0116",
+      "p0117",
+      "p0118",
+      "p0120",
+      "p0121",
+      "p0122",
+      "p0123",
+      "p0124",
+      "p0125",
+      "p0126",
+      "p0127",
+      "p0131",
+      "p0132",
+      "p0185",
+      "p0187",
+      "p0188",
+      "p0190",
+      "p0191",
+      "p0192",
+      "p0193",
+      "p0196",
+      "p0197",
+      "p0198",
+      "p0199",
+      "p0200",
+      "p0202",
+      "p0203",
+      "p0204",
+      "p0205",
+      "p0206",
+      "p0207",
+      "p0212",
+      "p0213",
+      "p0214",
+      "p0215",
+      "p0216",
+      "p0217",
+      "p0218",
+      "p0219",
+      "p0220",
+      "p0222",
+      "p0223",
+      "p0224",
+      "p0225",
+      "p0226",
+      "p0227",
+      "p0229",
+      "p0230",
+      "p0231",
+      "p0232",
+      "p0233",
+      "p0234",
+      "p0235",
+      "p0236",
+      "p0239",
+      "p0242"
+    ]
+  },
+  "attribution": "[The Adzuna API](https://www.adzuna.co.uk/)",
+  "policy_version": 1,
+  "schema_version": 1,
+  "recommendations": {
+    "band": null,
+    "title": "Software Engineers",
+    "skills": [
+      "AI",
+      "C++",
+      "PostgreSQL"
+    ],
+    "reasons": [
+      "Collect more comparable, varied pay evidence before setting a band."
+    ],
+    "fact_ids": [
+      "title.1",
+      "pay",
+      "skill.ai",
+      "skill.632b2b",
+      "skill.postgresql"
+    ]
+  }
+}

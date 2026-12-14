@@ -1,6 +1,6 @@
 # Research Agent — Backend
 
-FastAPI accepts research and serves stored results. One lifespan worker runs the existing research graph. A browser can disconnect while the graph works or waits for clarification.
+FastAPI accepts research and serves stored results. One worker runs the research graph for the lifetime of the API process. A browser can disconnect while the graph works or waits for clarification.
 
 ## Stack
 
@@ -22,7 +22,7 @@ make upgrade
 make checkpoints
 ```
 
-For the HTTP service, uncomment and fill in `GEMINI_API_KEY`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` in the ignored `.env`. Generate a local bearer token with `openssl rand -hex 32`. Set `API_TOKENS='{"reviewer":"<paste the generated token here>"}'`. Use stable, nonempty owner IDs without periods or NUL bytes for LangGraph namespaces. Each ID needs a different secret. Keep these values server-side, including in a future Next.js app. Use a separate local database for automated tests.
+For the HTTP service, uncomment and fill in `GEMINI_API_KEY`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` in the ignored `.env`. Generate a local bearer token with `openssl rand -hex 32`. Set `API_TOKENS='{"reviewer":"<paste the generated token here>"}'`. Use stable, nonempty owner IDs without periods or NUL bytes for LangGraph namespaces. Each ID needs a different secret. Set the same bearer value in the [Next.js server configuration](../frontend/README.md#local-setup). Use a separate local database for automated tests.
 
 Generate a separate `CURSOR_SIGNING_KEY` with `openssl rand -hex 32` and keep it stable across restarts. Set positive `HISTORY_TTL_HOURS` and `PAUSE_TTL_HOURS` in the same file after verifying that the provider permits durable processing, model use and history. Configure `PROVIDER_TTL_HOURS` when a stricter source deadline applies. Leave time for processing, purge retries, outages and backup deletion. Avoid live use if those requirements cannot be met.
 
@@ -42,7 +42,7 @@ make up
 
 ### Local PostgreSQL authentication
 
-On the development host, `pg-local` already occupied port 5432 and rejected the project's test credentials. The project's existing Compose service passed the database tests on 55432. Check `docker compose ps db` and `docker ps` before changing credentials. To use that separate loopback port, update these three values in the local ignored `.env` and run `make db` before `make check`.
+If another server owns port 5432, choose a free host port. Set all three values in the ignored `.env` before running `make db`, migrations or tests. For example, use port 55432 as shown below.
 
 ```dotenv
 POSTGRES_HOST_PORT=55432
@@ -97,7 +97,7 @@ curl -H "$auth" "$run/evidence?fact_id=skill.python&set=support"
 - Creation accepts prose or structured fields such as `{"role":"Data Analyst","location":"Austin, US"}`. The default target is 100, with a range of 1–300. Omit `review_plan` or use false. Plan review is disabled.
 - Both POSTs commit before returning 202. An identical replay returns 200 with the current run. Creation also returns a relative `Location`. Field presence matters, even for explicit defaults. A changed body for a used key or pause returns 409. Invalid answers return 422 and leave the pause open.
 - The bearer credential determines ownership. Missing or invalid credentials return 401. Foreign, expired or missing runs return 404. An unavailable result returns 409. New starts are limited to three queued and five open runs per owner. A 429 includes `Retry-After`. Resumes and replays remain available at capacity.
-- Evidence is ordered by ID. Use `set=base` for a fact's denominator or omit `fact_id` for all retained postings. Pass `next_cursor` as `cursor` with the same filters. The page size is 1–100. Reads never contact providers. Failed runs expose a safe `problem` on the status resource.
+- Evidence defaults to ID order. Use `order=relevance` to rank by matched skill count, with ID order for ties. Required skills filter the sample. Preferred skills affect ranking only. Use `set=base` for a fact's denominator or omit `fact_id` for all retained postings. Pass `next_cursor` as `cursor` with the same filters. The page size is 1–100. Reads never contact providers. Failed runs expose a safe `problem` on the status resource.
 
 ### Memory, history and progress
 
@@ -113,9 +113,9 @@ All routes below use the same bearer header. Query parameters never carry creden
 
 Only explicit preference operations write to the owner’s LangGraph Store record. New starts freeze its value. Current request currency wins, followed by memory and market currency. Store failures return 503 on preference endpoints. A new run can continue with a `PREFERENCES_UNAVAILABLE` warning. Replays use the original snapshot.
 
-History uses descending creation time and UUID. Evidence uses ascending evidence ID. Both cursors authenticate the position, owner, resource, filters and sort using HMAC-SHA256. Treat tokens as opaque. Changing page size is allowed. Invalid or mismatched tokens return 422. Key rotation invalidates outstanding cursors.
+History uses descending creation time and UUID. Evidence defaults to ascending evidence ID. Both cursors authenticate the position, owner, resource, filters and sort using HMAC-SHA256. Treat tokens as opaque. Changing page size is allowed. Invalid or mismatched tokens return 422. Key rotation invalidates outstanding cursors.
 
-The [AG-UI lifecycle](https://docs.ag-ui.com/concepts/events) starts with `RUN_STARTED`. The research ID is the thread ID. Each accepted resume gets a new execution ID. Each connection receives a current `STATE_SNAPSHOT` and a `CUSTOM` event named `research.<status>`, repeated on observed changes. Stages are `intake`, `plan`, `search`, `analysis`, `report` and `finished`. The observer checks committed rows every 500 ms. Short transitions may coalesce. Idle connections receive SSE comment heartbeats every 15 seconds. Activity changes also trigger a snapshot independently of stage changes.
+The [AG-UI lifecycle](https://docs.ag-ui.com/concepts/events) starts with `RUN_STARTED`. The research ID is the thread ID. Each accepted resume gets a new execution ID. Each connection receives a current `STATE_SNAPSHOT` and a `CUSTOM` event named `research.<status>`, repeated on observed changes. Stages are `intake`, `plan`, `search`, `analysis`, `report` and `finished`. The observer checks committed rows every 500 ms. Short transitions may coalesce. Idle connections receive SSE comment heartbeats every 15 seconds. Activity changes trigger a separate `ACTIVITY_SNAPSHOT` independently of stage changes.
 
 - On clarification, the snapshot includes the public questions. `RUN_FINISHED` carries an interrupt outcome with the pause ID. Submit answers to the REST resume endpoint.
 - On completion, `RUN_FINISHED` carries a success outcome. Read the report from the result endpoint.
@@ -145,7 +145,7 @@ Order by positive `sequence` across all executions of a thread. The UTC timestam
 | `fetch_started`, `fetch_retry`, `fetch_failed` | `days`, `page`. A failed page may still leave usable earlier results. |
 | `fetch_wait` | `days`, `page`, planned `seconds`, `reason` of `rate_limit` or `transient` |
 | `page_filtered` | `days`, `page`, page `raw` and `duplicates`, cumulative unique relevant `eligible` |
-| `search_finished` | Cumulative `raw`, `duplicates`, `eligible` and search stop `reason` from the search contract |
+| `search_finished` | Cumulative `raw`, `duplicates`, `eligible` with a stop `reason` and potentially overlapping `exclusions` counts |
 | `analysis_started` | `postings` and `batches` from the actual partition |
 | `batch_finished` | `batch`, validated `analysed`, `failed` and `skipped` counts for that batch |
 | `quota_wait` | Model `call` and first planned wait in `seconds` for that call |
@@ -195,7 +195,7 @@ Shutdown allows ten seconds for active work. On lock loss, a worker fault or an 
 
 ## Persistent intake and clarification
 
-Run `make upgrade` followed by `make checkpoints` before opening a persistent graph. The second command creates the restricted `langgraph` schema and applies both saver and Store package migrations. It is safe to repeat after upgrades. Alembic owns the application schema separately. Graph-only fixtures default to 24 hours.
+Run `make upgrade` followed by `make checkpoints` before opening a persistent graph. The second command creates the restricted `langgraph` schema and applies both saver and Store package migrations. It is safe to repeat after upgrades. Alembic owns the application schema separately. The HTTP service requires explicit retention settings. Direct `build_graph` calls have no pause deadline unless one is supplied.
 
 Use the async entry points in `app.agent.graph` with a validated `IntakeInput`, an injected extractor, and a mapping from supported country codes to verified native currencies. The initial run ID becomes the thread ID.
 
@@ -284,7 +284,7 @@ async with httpx.AsyncClient(trust_env=False) as client:
         snapshot = await start(graph, initial)
 ```
 
-**Quota.** The pending account has a reported 25 test calls. The default `JOBS_MAX_REQUESTS=1` permits one HTTP attempt per run, including retries. This deliberately limits collection during activation. It cannot enforce remaining account quota across runs. `JOBS_PAGE_SIZE=20` follows a published example. Raise either setting only after checking the account and paging behaviour. The full local policy permits 24 logical pages, 600 inspected rows and 26 HTTP attempts, including at most two retries overall and one per page. Pass an explicit `SearchLimits` to either graph constructor to override the environment profile, including tighter page, row or retry bounds. The 50-row limit is a local ceiling used in tests.
+**Quota.** Defaults allow one HTTP attempt per run (`JOBS_MAX_REQUESTS=1`) with up to 20 results (`JOBS_PAGE_SIZE=20`). Retries count against this limit. The adapter cannot discover your remaining allowance across runs. The [saved examples](../samples/README.md) used a cap of six attempts and a page size of 50. Check your account before raising either limit. The full local policy permits 24 logical pages, 600 inspected rows and 26 HTTP attempts, including at most two retries overall and one per page. Pass an explicit `SearchLimits` to either graph constructor to override the environment profile, including tighter page, row or retry bounds. The local page size ceiling is 50.
 
 ### Evidence contract
 
@@ -298,7 +298,7 @@ Use `start` and `resume` for synchronous durability and the 64-step recursion li
 
 ## Analysis and report generation
 
-Inject `analyse` and optionally `compose` as shown above. Both take the prepared messages and a model ID. The workflow continues from the existing search finish node. No API or application tables are involved.
+Inject `analyse` and optionally `compose` as shown above. Both take the prepared messages and a model ID. The graph can continue from the search finish node independently of the HTTP layer. The API worker stores terminal results in the application tables.
 
 1. **Partition** freezes sorted eligible IDs in `BatchRef` records. Each references at most 20 ads. Each encoded row fits 4,000 UTF-8 bytes, with 16,000 bytes reserved for the template in a 96,000-byte envelope. The tighter 20,000 estimated input token ceiling includes the schema and correction. Until calibrated, each serialized byte reserves one token plus envelope headroom. Long descriptions use separate passages with source offsets. The Adzuna adapter retains up to 8,192 cleaned characters and flags source clipping separately.
 2. **Analyse** visits the batches serially. `analyse_batch` sees only its assigned postings. Gemini returns literal spans. Python checks membership and quotes, removes unsupported skills and gives each ID one outcome. A failed correction can salvage individually valid rows. Complete failure with a positive sample produces `ANALYSIS_FAILED` or `BUDGET_EXHAUSTED`. A completed search with zero eligible ads produces `NoEvidence` without either model turn.
@@ -321,21 +321,40 @@ if state.get("route") == "brief":
 
 The private index also records denominator IDs, method, confidence and reasons. For a skill, follow its fact ID to matching IDs, then find their literal spans under `state["outcomes"][batch_id].rows[eid]`. Keep the evidence private. The analysis loop commits its outcomes together at the node boundary. On a saver exception, abort and inspect the latest committed thread. A partial write cannot authorize replay of a generation or fetch.
 
+### Confidence and hiring outlook
+
+The [scoring policy](app/agent/metrics.py) checks both support and coverage. A frequent skill in five analysed snippets provides less evidence than the same skill in a well-covered sample. These are decision rules for a descriptive brief, without a statistical confidence interval. Each row lists the minimum requirements before warning adjustments. Below Medium, confidence is Low.
+
+| Finding | High | Medium |
+| --- | --- | --- |
+| Volume or analysis coverage | 80 supporting postings | 25 supporting postings |
+| Recency | 60 dated and 90% dated | 20 dated and 60% dated |
+| Employer | 10 mentions and 90% with known employers | 3 mentions and 60% with known employers |
+| Pay disclosure | 80 assessable and 90% assessable | 25 assessable and 60% assessable |
+| Pay quartiles | 30 comparable and 40% comparable | 10 comparable and 15% comparable |
+| Skill | 15 mentions, 60 analysed and 90% analysed | 5 mentions, 20 analysed and 60% analysed |
+
+Coverage percentages use all eligible postings. A disclosure is assessable when pay is disclosed or its absence is verified. The disclosure rate is verified disclosures divided by all eligible postings. Missing snippets make this a lower bound. Skill frequencies use analysed postings as their denominator.
+
+Applicable warnings cap High at Medium. A conflict, a required skill used as a filter or missing analysis forces affected findings to Low. The first reason code records the initial threshold, so a finding can show `SKILL_HIGH` alongside a final Medium label.
+
+The outlook compares adverts aged up to seven days with those aged over seven through fourteen days. It considers how many recent employers are distinct and how concentrated their ads are. Sparse counts, weak date or employer coverage, unknown ordering at the target and interrupted searches trigger a Low-confidence Competitive planning assumption. With sufficient coverage, a large recent share and dispersed employers suggest Hard to fill. A small share and concentrated demand suggest Favourable. Other cases remain Competitive. Pay quality affects confidence only.
+
 ### Gemini limits
 
-The default limiter is shared in one process across all four operations and both models. Use one process per project or budget separately for external traffic. Before live use, verify project capacity and rights and lower the `GEMINI_*` limits in your private `.env` as needed. Set `GEMINI_DAILY_USED` to the project count already spent on the current Pacific day at every startup. Zero assumes a fresh allowance. The process cannot discover other clients' use or recover project usage after restart. With unknown recent traffic, the first minute starts empty of dispatches.
+The HTTP worker uses `gemini-3.5-flash-lite` for intake, selection, analysis and composition. These operations share one process-local limiter. The alternate model path is disabled in the HTTP runtime. Use one process per project or budget separately for external traffic. Before live use, verify project capacity and rights and lower the `GEMINI_*` limits in your private `.env` as needed. Set `GEMINI_DAILY_USED` to the project count already spent on the current Pacific day at every startup. Zero assumes a fresh allowance. The process cannot discover other clients' use or recover project usage after restart. With unknown recent traffic, the first minute starts empty of dispatches.
 
 The local ceiling is 12 requests and 200,000 input tokens per rolling minute and 400 requests per provider day. A run allows 40 attempts and 800,000 reserved input tokens including corrections. The adapter configures one SDK attempt. Timeout and transient failures get at most one retry within the same budget. Malformed output gets at most one correction on the primary, or on the fallback only with explicit `fallback_verified=True`. Both paths respect provider backoff. Quota waits use active time. Attempts are clipped to 35 seconds and the last 10 active seconds are reserved for finalization.
 
-Run `uv run --locked pytest tests/test_market.py tests/test_statistics.py tests/test_budget.py` for offline Feature 04 cases including FIVE, LARGE, the mocked Gemini SDK, virtual quota clocks, PostgreSQL restoration and disconnects. `make check` includes the earlier feature tests too.
+Run `uv run --locked pytest tests/test_market.py tests/test_statistics.py tests/test_budget.py` for offline coverage of small and large samples, the mocked Gemini SDK, virtual quota clocks, PostgreSQL restoration and disconnects. `make check` includes the full backend suite.
 
 ### Provider verification and limitations
 
-Reviewed the [Adzuna overview](https://developer.adzuna.com/overview), [listings examples](https://developer.adzuna.com/docs/search), [interactive reference](https://developer.adzuna.com/activedocs) and [terms](https://developer.adzuna.com/docs/terms_of_service). The examples document query credentials, `what`, `where`, `results_per_page`, a numbered endpoint, a results array and description snippets. The adapter requests JSON, ignores provider totals, disables redirects, caps the response at 2 MiB and uses local dates. It never follows advert links.
+The [Adzuna adapter](app/providers/jobs/adzuna.py) requests numbered pages of listings, ignores provider totals, disables redirects and caps each response at 2 MiB. It never follows advert links. Age is checked locally using the reported creation timestamp as a proxy. Missing, future and out-of-window dates are excluded. Short snippets, ambiguous areas and conservative aliases can reduce recall. Reposts can survive deduplication.
 
-No live account calls were made for this feature. India and US support, actual maximum page size, continuity and ranking, server date filters, creation versus indexing dates, link availability, salary units and prediction semantics remain unverified. The local window uses the reported creation timestamp as a proxy. Conservative aliases, short snippets, missing or ambiguous area fields and reposts can reduce recall or leave duplicates. Jobs quota remains per-run. The Gemini limiter is process-local. Gemini access, capacity and live tool selection still need a controlled check.
+The HTTP runtime enables India and the US. The [two saved runs](../samples/README.md) demonstrate live Gemini tool selection and Adzuna collection in India. They do not establish completeness, provider ranking, page continuity, salary units or current account capacity.
 
-Before storing real observations, processing snippets with a model or publishing samples, verify the applicable rights, retention rules and attribution requirements separately. Where applicable, credit [The Adzuna API](https://www.adzuna.co.uk/). Individual advert display has additional requirements. Keep private checkpoints and credentials out of public examples.
+Before storing real observations, processing snippets with a model or publishing samples, verify the applicable rights, retention rules and attribution requirements separately. Review the [Adzuna terms](https://developer.adzuna.com/docs/terms_of_service) and [Gemini terms](https://aistudio.google.com/docs/terms). Where applicable, credit [The Adzuna API](https://www.adzuna.co.uk/). Individual advert display has additional requirements. Keep private checkpoints and credentials out of public examples.
 
 ## Application database
 
@@ -343,11 +362,11 @@ Use `app.db.base.Base` for mapped classes and import each class in `app/db/model
 
 ## Optional configuration
 
-The example file omits operational overrides. These are local defaults. Check the applicable terms before retaining real data.
+The example file includes selected overrides as comments. These are local defaults. Check the applicable terms before retaining real data.
 
 | Settings | Defaults |
 | --- | --- |
-| `JOBS_MAX_REQUESTS`, `JOBS_PAGE_SIZE` | 1 attempt and 20 rows. The conservative test-account cap can produce a partial result. Increase only after checking account headroom. |
+| `JOBS_MAX_REQUESTS`, `JOBS_PAGE_SIZE` | 1 attempt and 20 rows. The conservative default cap can produce a partial result. Increase only after checking account headroom. |
 | `GEMINI_RPM`, `GEMINI_TPM`, `GEMINI_RPD` | 12, 200000 and 400 across models |
 | `GEMINI_DAILY_USED`, `GEMINI_RECENT_UNKNOWN` | 0 and true. Allow up to a minute before the first call. |
 | `GEMINI_GENERATIONS`, `GEMINI_INPUT_LIMIT`, `GEMINI_RUN_TOKENS` | 40 attempts, 20000 reserved tokens per call and 800000 per run |
@@ -409,10 +428,8 @@ Review generated revisions before applying them. `make migrate-check` applies pe
 ## Quality checks
 
 ```sh
-uv run --locked pre-commit install
 make check
 make test-cov
-make clean
 ```
 
-`make check` runs Ruff lint and format checks, Pyright, and pytest. `make clean` removes Python and tool caches without touching `.venv` or the database volume. Compose creates `app` and `app_test` on the volume's first boot. Set `TEST_DATABASE_URL` to a dedicated database, such as `app_test`. The test harness manages tables in that database and rolls back each test's outer transaction, including writes committed through its test session. Run `make help` to see all development commands.
+`make check` runs Ruff lint and format checks, Pyright, and pytest. Compose creates `app` and `app_test` on the volume's first boot. Set `TEST_DATABASE_URL` to a dedicated database, such as `app_test`. The test harness manages tables in that database and rolls back each test's outer transaction, including writes committed through its test session. Run `make help` to see all development commands.

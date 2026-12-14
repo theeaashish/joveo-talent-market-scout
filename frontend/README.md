@@ -1,6 +1,6 @@
 # Talent Market Scout frontend
 
-Feature 07.4 adds reports, paginated evidence and history, and saved currency preferences to the headless research and AG-UI workflows. The starter page is unchanged. Open `/research/<run UUID>` to load a minimal status page for an existing run.
+Start research at `/dashboard`. The app opens `/research/<run UUID>` for progress, clarification and the final brief. Select a finding to inspect its supporting postings. Use `/history` to reopen retained runs and `/preferences` to manage the default currency.
 
 ## Local setup
 
@@ -26,7 +26,7 @@ Keep both settings on the server. Never prefix them with `NEXT_PUBLIC_`. Restart
 bun run dev --hostname 127.0.0.1
 ```
 
-Open [the starter page](http://127.0.0.1:3000). With FastAPI running, check history without starting research or calling providers.
+Open [the dashboard](http://127.0.0.1:3000/dashboard). With FastAPI running, check history without starting research or calling providers.
 
 ```sh
 curl -i 'http://127.0.0.1:3000/api/v1/runs?limit=1'
@@ -114,7 +114,7 @@ Fetch with [eventsource-parser](https://github.com/rexxars/eventsource-parser) 4
 
 ## Reports, evidence, history and preferences
 
-Feature 07.4 adds the following data modules. All hooks run under the existing `QueryProvider`. The status page and starter page are unchanged.
+The dashboard, research, history and preference pages share a `QueryProvider`. The following modules handle data access and validation.
 
 ```text
 src/
@@ -135,15 +135,15 @@ src/
 
 ### Public hooks
 
-| Import from `src/modules/`   | Call                                                 | Result                                                                                             |
-| ---------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `research/hooks/use-outputs` | `useReport(id: string)`                              | JSON query. Narrow `data.kind` to `brief` or `no_evidence`.                                        |
-| `research/hooks/use-outputs` | `useMarkdownReport(id: string, requested = false)`   | Raw Markdown query. Set `requested` for an on-demand read or call `refetch()` after completion.    |
-| `research/hooks/use-outputs` | `useEvidence(id: string, filters?: EvidenceFilters)` | Infinite query. Optional fields are `fact_id`, `set` (`support` by default or `base`) and `limit`. |
-| `history/use-history`        | `useHistory(filters?: HistoryFilters)`               | Infinite query. Optional fields are `status` (a run status) and `limit`.                           |
-| `preferences/hooks`          | `usePreferences()`                                   | Query for `{ currency: string \| null }`. A successful null value means unset.                     |
-| `preferences/hooks`          | `useUpdatePreferences()`                             | Mutation. Call `mutate({ currency: "INR" })` or await `mutateAsync`.                               |
-| `preferences/hooks`          | `useClearPreferences()`                              | Mutation. Call `mutate()` or await `mutateAsync()`. A 204 yields `{ currency: null }`.             |
+| Import from `src/modules/`   | Call                                                 | Result                                                                                                      |
+| ---------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `research/hooks/use-outputs` | `useReport(id: string)`                              | JSON query. Narrow `data.kind` to `brief` or `no_evidence`.                                                 |
+| `research/hooks/use-outputs` | `useMarkdownReport(id: string, requested = false)`   | Raw Markdown query. Set `requested` for an on-demand read or call `refetch()` after completion.             |
+| `research/hooks/use-outputs` | `useEvidence(id: string, filters?: EvidenceFilters)` | Infinite query. Optional fields are `fact_id`, `set` (`support` by default or `base`), `order` and `limit`. |
+| `history/use-history`        | `useHistory(filters?: HistoryFilters)`               | Infinite query. Optional fields are `status` (a run status) and `limit`.                                    |
+| `preferences/hooks`          | `usePreferences()`                                   | Query for `{ currency: string \| null }`. A successful null value means unset.                              |
+| `preferences/hooks`          | `useUpdatePreferences()`                             | Mutation. Call `mutate({ currency: "INR" })` or await `mutateAsync`.                                        |
+| `preferences/hooks`          | `useClearPreferences()`                              | Mutation. Call `mutate()` or await `mutateAsync()`. A 204 yields `{ currency: null }`.                      |
 
 Mount output hooks alongside `useResearch(id)`. They observe the same run cache without starting another status request or stream. A completed REST snapshot with a result kind enables reads. Neither a terminal activity nor a history summary authorizes a fetch. While waiting, use the run's status and error. A disabled query can be pending without fetching. Output hooks also expose `isExpired`. Invalid IDs or filters throw a Zod error before fetching.
 
@@ -151,13 +151,13 @@ The JSON contract keeps Pydantic decimals as strings, including trailing zeros. 
 
 Both infinite queries expose `data.pages`, `hasNextPage`, `fetchNextPage()`, `isFetchingNextPage` and the other TanStack Query fields. Use `data?.pages.flatMap(page => page.items)` for server order. Request the next page when `hasNextPage && !isFetching`. The default limit is 20 and the allowed range is 1–100. The library passes each opaque `next_cursor` to the next request. A null cursor ends pagination. If a cursor expires or is rejected with 422, `refetch()` starts again at the first page.
 
-- Evidence without `fact_id` returns all retained rows with null calculations. A fact selects its supporting postings or denominator. Each returned row includes the calculation metadata. See [the evidence projection](../backend/app/modules/research/evidence.py) for fields beyond OpenAPI. An unknown fact returns 404 for that filter. An empty page is a successful result.
+- Evidence without `fact_id` returns all retained rows with null calculations. A fact selects its supporting postings or denominator. Each returned row includes the calculation metadata. See [the evidence projection](../backend/app/modules/research/evidence.py) for fields beyond OpenAPI. An unknown fact returns 404 for that filter. An empty page is a successful result. Evidence defaults to ID order. When preferred skills are present the jobs view requests `order=relevance`, which ranks by matched skills and uses ID order for ties.
 - History uses descending creation time and UUID. Keep nullable role and location as supplied. Reopen an item at `/research/${item.id}`, where the existing `useResearch` resumes observation. Opening an item never submits research.
 - Preference writes validate the same uppercase currency format as hiring requests. FastAPI validates ISO membership, stores preferences and resolves precedence at creation. Pass only explicit research inputs to creation. A 503 remains an error and cannot clear a previous value.
 
 ### Cache synchronization and limits
 
-- JSON and Markdown have distinct keys per run. Evidence keys include the run, fact, set and limit. History keys include status and limit. Cursors belong to the infinite query's page parameters. All reads pass TanStack's abort signal to `apiRequest`.
+- JSON and Markdown have distinct keys per run. Evidence keys include the run and filters, including the order when specified. History keys include status and limit. Cursors belong to the infinite query's page parameters. All reads pass TanStack's abort signal to `apiRequest`.
 - Completed outputs stay fresh while retained. The query client evicts them at `expires_at`, when the status query is removed or when a status read returns 404. Output hooks also check the deadline on render and before and after each read, including manual requests. A temporary network failure, HTTP 408, 429 or 5xx on a status refresh leaves an unexpired completed output available. Authorization failures and missing resources block access. Browser timers can be delayed while suspended and local checks depend on the device clock. FastAPI enforces retention on every request.
 - One timer per QueryClient tracks the next retention deadline across cached runs and history pages. Expired rows disappear locally, including pauses and runs opened only in history. Pages may shrink or become empty while preserving their cursors.
 - The cache observer compares committed status, role, location, result kind and expiry. Creation, accepted resumes and lifecycle transitions cancel obsolete history reads and invalidate affected lists. Active lists refetch from the first page and inactive lists revalidate on use. Stage changes and activity snapshots alone do not refresh history.
@@ -175,4 +175,4 @@ bun run typecheck
 bun run build
 ```
 
-The tests mock fetch. The JSON samples in `tests/fixtures/` come from the backend’s synthetic `FIVE` and empty market cases with a fixed run UUID. They require no live providers. `tests/outputs.test.js` and `tests/history-preferences.test.js` cover validation, pagination, cache races and expiry. `tests/stream.test.js` passes fragmented upstream events through the Next.js GET handler and exercises cache races, cleanup and recovery with controlled timers. The existing font setup needs access to Google Fonts on a fresh build.
+The tests mock fetch. The [saved research runs](../samples/README.md) are separate from this suite. The JSON fixtures in `tests/fixtures/` come from the backend’s synthetic `FIVE` and empty market cases with a fixed run UUID. They require no live providers. `tests/outputs.test.js` and `tests/history-preferences.test.js` cover validation, pagination, cache races and expiry. `tests/stream.test.js` passes fragmented upstream events through the Next.js GET handler and exercises cache races, cleanup and recovery with controlled timers. The existing font setup needs access to Google Fonts on a fresh build.
