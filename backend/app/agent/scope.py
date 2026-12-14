@@ -4,6 +4,7 @@ import pycountry
 import structlog
 
 from app.agent.questions import QUESTIONS, WORK_MODES, is_vague
+from app.agent.relevance import canonical_role
 from app.agent.relevance import key as normalize
 from app.agent.schemas.intake import (
     CurrencyDecision,
@@ -244,7 +245,7 @@ def resolve(
         data, sources, overrides = initial_fields(state["request"], data, issues)
         place = data.location
 
-    role = (data.role or "").strip()
+    role = canonical_role(data.role or "")
     if not role:
         issues.setdefault("role", Issue(field="role", reason="missing"))
     elif data.ambiguous_role or role.casefold() in {
@@ -259,6 +260,17 @@ def resolve(
     }:
         issues.setdefault("role", Issue(field="role", reason="ambiguous"))
 
+    # Metro areas are not state-level entries in a provider's location hierarchy.
+    market = normalize((data.location or "").partition(",")[0])
+    if market in {"sillicon valley", "silicon valley"} and data.country in (None, "US"):
+        data = data.model_copy(
+            update={
+                "location": "Silicon Valley",
+                "locality": "Silicon Valley",
+                "geography": "ambiguous",
+                "country": "US",
+            }
+        )
     location, country = resolve_location(data, issues, markets)
     currency = resolve_currency(
         data.currency,

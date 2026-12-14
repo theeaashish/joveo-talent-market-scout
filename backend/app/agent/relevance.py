@@ -45,6 +45,37 @@ def key(value: str | None) -> str:
     return " ".join(normalized_token(token) for token in TOKEN.finditer(text))
 
 
+JOB_WORDS = r"(?:jobs?|roles?|positions?|openings?|vacancies|vacancy|opportunities|postings?)"
+ENGINEERING = (
+    r"(?:software|back[ -]?end|front[ -]?end|full[ -]?stack|web|mobile|data|AI|ML|machine learning|"
+    r"civil|mechanical|electrical|platform|cloud|DevOps|security|QA)"
+)
+
+
+def canonical_role(value: str) -> str:
+    """Clean grounded title phrases without dropping discipline or level qualifiers."""
+    title = value.strip().rstrip("?!.,").strip()
+    title = re.sub(rf"^{JOB_WORDS} (?:as|for) (?:an? )?", "", title, flags=re.I)
+    title = re.sub(rf"\s+(?:job )?{JOB_WORDS}$", "", title, flags=re.I)
+    return re.sub(rf"\b({ENGINEERING}) engineering$", r"\1 Engineer", title, flags=re.I)
+
+
+def alternate_title(role: str) -> str | None:
+    """Supply a reviewed equivalent when the extractor omits it."""
+    phrase = key(role)
+    if re.search(
+        r"\b(software|backend|frontend|fullstack|web|mobile) (engineer|developer)$", phrase
+    ):
+        sibling = "Developer" if phrase.endswith("engineer") else "Engineer"
+        return re.sub(r"\b(?:engineers?|developers?)$", sibling, role, flags=re.I)
+    return {
+        "ai engineer": "Artificial Intelligence Engineer",
+        "artificial intelligence engineer": "AI Engineer",
+        "ml engineer": "Machine Learning Engineer",
+        "machine learning engineer": "ML Engineer",
+    }.get(phrase)
+
+
 def equivalent_titles(role: str, candidates: list[str]) -> list[str]:
     """Require the same discipline and a reviewed equivalent occupational phrase."""
 
@@ -60,12 +91,16 @@ def equivalent_titles(role: str, candidates: list[str]) -> list[str]:
     seen = {key(role)}
     variants = []
 
-    for title in candidates:
+    for candidate in candidates:
+        title = canonical_role(candidate)
         normalized = key(title)
         if normalized and normalized not in seen and family(title) == family(role):
             variants.append(title.strip())
             seen.add(normalized)
 
+    alternative = alternate_title(role)
+    if alternative and len(alternative) <= 120 and key(alternative) not in seen:
+        variants.append(alternative)
     return variants[:2]
 
 

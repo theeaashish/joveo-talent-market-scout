@@ -100,6 +100,15 @@ def questions_for(
         if issue.reason == "region":
             text = f"Which city, or should I search all of {scope.location}?"
 
+        if field == "location" and scope.location == "Silicon Valley":
+            text = "Which city in Silicon Valley should I search?"
+            options = [
+                "San Jose, California",
+                "Palo Alto, California",
+                "Mountain View, California",
+                "Other",
+            ]
+
         if field in asked:
             examples = " or ".join(options[:-1][:2])
             text = f"{text} Choose one specific answer"

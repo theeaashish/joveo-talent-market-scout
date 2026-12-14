@@ -448,3 +448,27 @@ async def test_postgres_restart(test_engine):
     finally:
         async with open_checkpointer(url) as saver:
             await saver.adelete_thread(thread)
+
+
+@pytest.mark.parametrize("place", ["Sillicon Valley", "Silicon Valley"])
+async def test_valley_is_not_a_state(place):
+    """A metro area must resolve to an explicit city before searching."""
+    graph, thread, _, first = await run_with_saver(
+        HiringRequest(request_text=f"AI engineer jobs in {place}"),
+        output(
+            role="AI engineer jobs",
+            location=place,
+            locality=place,
+            country="US",
+            geography="statewide",
+        ),
+        output(role=None, location="San Jose, California", locality="San Jose", country="US"),
+    )
+    pause = pending_clarification(first)
+    assert pause
+    assert "Silicon Valley" in pause.questions[0].text
+    assert "All of Silicon Valley" not in pause.questions[0].options
+    result = await resume(graph, thread, reply(pause, q1="San Jose, California"))
+    scope = result.values["scope"]
+    assert (scope.location, scope.region, scope.geography) == ("San Jose", "California", "city")
+    assert scope.role == "AI engineer"

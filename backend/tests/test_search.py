@@ -875,3 +875,86 @@ def test_adzuna_assigns_annual_currency_by_country():
         and unknown_market.salary_currency is None
         and unknown_market.salary_period is None
     )
+
+
+async def test_conversational_noida_search_uses_equivalent_title_after_empty_page():
+    """Use an approved alternative while retaining location and mandatory skills."""
+    request = "Find Software Engineering Jobs in Noida with Python experience"
+    extract = AsyncMock(
+        return_value=output(
+            role="Software Engineering Jobs",
+            location="Noida",
+            locality="Noida",
+            required_skills=["Python"],
+            candidate_titles=["Civil Engineer"],
+        )
+    )
+    select = AsyncMock(
+        side_effect=[
+            message(call(query="Software Engineer", where="Noida")),
+            message(call(query="Software Developer", where="Noida", days=45)),
+        ]
+    )
+    city = {"area": ["India", "Uttar Pradesh", "Noida"]}
+    pages = [
+        [],
+        [
+            job(1, title="Software Engineer II", description="Python", location=city),
+            job(2, title="Software Developer", description="Python", location=city),
+            job(3, title="Software Developer", location=city),
+            job(4, title="Software Developer", description="Python"),
+            job(5, title="Civil Engineer", description="Python", location=city),
+        ],
+    ]
+    requests = []
+    async with mock_client(pages, requests) as client:
+        graph = build_graph(
+            extract,
+            markets=MARKETS,
+            jobs=provider(client),
+            select=select,
+            limits=LIMITS,
+            checkpointer=InMemorySaver(),
+        )
+        result = await start(graph, bootstrap(HiringRequest(request_text=request, target=2)))
+    assert result.values["scope"].role == "Software Engineer"
+    assert [r.url.params["what"] for r in requests] == ["Software Engineer", "Software Developer"]
+    assert all(r.url.params["where"] == "Noida" for r in requests)
+    assert result.values["eligible_ids"] == ["p0001", "p0002"]
+    assert result.values["stats"].exclusions == {"role": 1, "location": 1, "skill:Python": 1}
+
+
+@pytest.mark.parametrize(
+    ("phrase", "title", "variant"),
+    [
+        (
+            "Senior Backend Engineering positions",
+            "Senior Backend Engineer",
+            "Senior Backend Developer",
+        ),
+        ("jobs for a Software Developer", "Software Developer", "Software Engineer"),
+        ("AI engineer openings", "AI engineer", "Artificial Intelligence Engineer"),
+        ("Research Scientist jobs", "Research Scientist", None),
+        ("Engineering Manager", "Engineering Manager", None),
+    ],
+)
+def test_conversational_titles_keep_level_and_discipline(phrase, title, variant):
+    """A fallback cannot replace a discipline with a broader occupation."""
+    from app.agent.relevance import canonical_role, equivalent_titles
+
+    assert canonical_role(phrase) == title
+    assert equivalent_titles(title, ["Engineer", "Civil Engineer"]) == (
+        [variant] if variant else []
+    )
+
+
+async def test_server_retry_recovers_on_same_page(monkeypatch):
+    """Retry transient server errors within the existing request budget."""
+    sleep = AsyncMock()
+    monkeypatch.setattr("app.agent.collection.sleep", sleep)
+    state, requests = await run([httpx.Response(503), [job(1)]], target=1)
+    assert requests[0].url == requests[1].url
+    assert state["stats"].requests == 2
+    assert state["eligible_ids"] == ["p0001"]
+    sleep.assert_awaited_once()
+    assert 2 <= sleep.await_args_list[0].args[0] <= 4

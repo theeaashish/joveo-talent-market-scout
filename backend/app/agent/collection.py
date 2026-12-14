@@ -109,7 +109,8 @@ async def request_page(
 
         delay = error.retry_after
         if delay is None:
-            delay = 1 + random.uniform(0, 0.5)
+            # Give an unavailable server more recovery time within the same retry budget.
+            delay = random.uniform(2, 4) if error.code == "server" else random.uniform(1, 1.5)
 
         if monotonic() + delay >= deadline:
             logger.warning(
@@ -245,6 +246,7 @@ async def collect(
         if response is None:
             if failures:
                 pages.append(PageRecord(page=cursor, requests=len(failures), failures=failures))
+                requests += len(failures)
                 outcome = "failure"
             break
 
@@ -298,12 +300,18 @@ async def collect(
         promoted=state["attempts"][-1].promoted,
         outcome=outcome,
     )
+    exclusions: Counter[str] = Counter()
+    for record in pages:
+        for reason, count in record.exclusions.items():
+            exclusions[reason.partition(":")[0]] += count
+
     logger.info(
         "Query pagination completed",
+        exclusions=dict(exclusions),
         round_index=index,
         days=choice.days,
         pages=len(pages),
-        requests=requests,
+        requests=requests - stats.requests,
         outcome=outcome,
         eligible=len(ledger.eligible),
     )
