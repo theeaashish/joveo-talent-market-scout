@@ -18,6 +18,16 @@ import { useResumeResearch } from "@/modules/research/hooks/use-resume-research"
 import { transientFailure } from "@/modules/research/outputs";
 import { runIdSchema } from "@/modules/research/schemas";
 
+function ResearchLoading() {
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+      <p role="status" className="text-sm text-ink-2">
+        Loading research…
+      </p>
+    </div>
+  );
+}
+
 function Status({ id }: { id: string }) {
   const { data, dataUpdatedAt, error, refetch, isPollingFallback } =
     useResearch(id);
@@ -82,13 +92,7 @@ function Status({ id }: { id: string }) {
   }
 
   if (!data) {
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
-        <p role="status" className="text-sm text-ink-2">
-          Loading research…
-        </p>
-      </div>
-    );
+    return <ResearchLoading />;
   }
 
   const isExpired = Boolean(
@@ -242,7 +246,7 @@ function Investigation({ params }: PageProps<"/research/[id]">) {
 
 export default function Page(props: PageProps<"/research/[id]">) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<ResearchLoading />}>
       <Investigation {...props} />
     </Suspense>
   );

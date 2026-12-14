@@ -9,6 +9,7 @@ import SidebarNav, {
 } from "@/components/primitives/sidebar-nav";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { useHistory } from "@/modules/history/use-history";
+import { HISTORY_PAGE_SIZE } from "@/modules/history/constants";
 
 function formatHistoryLabel(
   role: string | null,
@@ -64,10 +65,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const historyQuery = useHistory({ limit: 30 });
+  const historyQuery = useHistory({ limit: HISTORY_PAGE_SIZE });
 
   const { recents, recentGroups } = useMemo(() => {
     const items = historyQuery.data?.pages.flatMap((page) => page.items) ?? [];
+    // Keep the static shell independent of the clock until history arrives.
+    if (!items.length) return { recents: [], recentGroups: [] };
     const now = new Date();
     const flat: SidebarRecent[] = [];
     const groupsMap = new Map<string, SidebarRecent[]>();
@@ -125,11 +128,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     setMobileOpen(false);
   };
 
-  const handleNewResearch = () => {
-    router.push("/dashboard");
-    setMobileOpen(false);
-  };
-
   const handlePickRecent = (id: string) => {
     router.push(`/research/${id}`);
     setMobileOpen(false);
@@ -145,7 +143,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           activeNav={activeNav}
           recentGroups={recentGroups}
           recentsLoading={historyQuery.isLoading}
-          onNewChat={handleNewResearch}
           onNavigate={handleNavigate}
           onPick={handlePickRecent}
         />
@@ -171,7 +168,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               activeNav={activeNav}
               recentGroups={recentGroups}
               recentsLoading={historyQuery.isLoading}
-              onNewChat={handleNewResearch}
               onNavigate={handleNavigate}
               onPick={handlePickRecent}
               onCloseDrawer={() => setMobileOpen(false)}

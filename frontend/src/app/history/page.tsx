@@ -1,10 +1,31 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { useHistory } from "@/modules/history/use-history";
+import { HISTORY_PAGE_SIZE } from "@/modules/history/constants";
+
+const subscribe = () => () => {};
 
 export default function HistoryPage() {
+  // The sidebar can populate the shared query before this page hydrates.
+  const hydrated = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+      <h2 className="mb-5 text-2xl font-semibold tracking-tight">
+        Research history
+      </h2>
+      {hydrated ? <HistoryList /> : <HistoryLoading />}
+    </div>
+  );
+}
+
+function HistoryList() {
   const {
     data,
     error,
@@ -13,15 +34,12 @@ export default function HistoryPage() {
     isFetchingNextPage,
     fetchNextPage,
     refetch,
-  } = useHistory({ limit: 30 });
+  } = useHistory({ limit: HISTORY_PAGE_SIZE });
   const runs = data?.pages.flatMap((page) => page.items);
+  if (isPending) return <HistoryLoading />;
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-      <h2 className="mb-5 text-2xl font-semibold tracking-tight">
-        Research history
-      </h2>
-      {isPending && <p role="status">Loading research…</p>}
-      {!runs?.length && !isPending && !hasNextPage && !error && (
+    <>
+      {!runs?.length && !hasNextPage && !error && (
         <p className="text-ink-2">
           No saved searches yet.{" "}
           <Link className="underline underline-offset-4" href="/dashboard">
@@ -72,6 +90,23 @@ export default function HistoryPage() {
           {error ? "Try again" : isFetchingNextPage ? "Loading…" : "Load more"}
         </button>
       )}
+    </>
+  );
+}
+
+function HistoryLoading() {
+  return (
+    <div
+      role="status"
+      className="divide-y divide-line motion-safe:animate-pulse"
+    >
+      <span className="sr-only">Loading research…</span>
+      {Array.from({ length: 6 }, (_, index) => (
+        <div key={index} aria-hidden="true" className="space-y-3 py-5">
+          <div className="h-4 w-2/3 max-w-80 rounded bg-hover-2" />
+          <div className="h-3 w-1/2 max-w-60 rounded bg-hover-2" />
+        </div>
+      ))}
     </div>
   );
 }

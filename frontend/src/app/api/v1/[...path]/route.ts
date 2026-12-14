@@ -69,16 +69,22 @@ async function proxy(request: Request) {
   }
 
   try {
+    const body = request.body ? await request.arrayBuffer() : undefined;
+    const start = performance.now();
     const upstream = await fetch(url, {
       method: request.method,
       headers,
-      body: request.body ? await request.arrayBuffer() : undefined,
+      body,
       signal: request.signal,
       cache: "no-store",
       redirect: "manual",
     });
 
     const outgoing = new Headers({ "Cache-Control": cacheControl });
+    outgoing.set(
+      "Server-Timing",
+      `upstream;dur=${(performance.now() - start).toFixed(1)}`,
+    );
     for (const name of responseHeaders) {
       const value = upstream.headers.get(name);
       if (value !== null) outgoing.set(name, value);

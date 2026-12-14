@@ -154,6 +154,9 @@ test("proxy uses private credentials and passes through the response stream", as
   expect(init.redirect).toBe("manual");
   expect(response.headers.has("Set-Cookie")).toBe(false);
   expect(response.headers.get("Cache-Control")).toContain("no-store");
+  expect(response.headers.get("Server-Timing")).toMatch(
+    /^upstream;dur=\d+\.\d$/,
+  );
   expect(response.body).toBe(stream);
 });
 
