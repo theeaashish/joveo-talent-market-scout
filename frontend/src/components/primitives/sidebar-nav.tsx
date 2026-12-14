@@ -16,7 +16,7 @@ import { IconHistory } from "@central-icons-react/round-outlined-radius-2-stroke
 import { IconMagnifyingGlass } from "@central-icons-react/round-outlined-radius-2-stroke-2/IconMagnifyingGlass";
 import { IconSettingsSliderHor } from "@central-icons-react/round-outlined-radius-2-stroke-2/IconSettingsSliderHor";
 import { IconSidebarSimpleLeftSquare } from "@central-icons-react/round-outlined-radius-2-stroke-2/IconSidebarSimpleLeftSquare";
-import GlideMenu from "@/components/primitives/GlideMenu";
+import GlideMenu from "@/components/primitives/glide-menu";
 
 /* ─────────────────────────────────────────────────────────
  * SIDEBAR NAV

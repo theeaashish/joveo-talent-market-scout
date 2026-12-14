@@ -1,4 +1,3 @@
-from bisect import bisect_right
 from uuid import UUID
 
 from app.agent.state import SearchState
@@ -67,17 +66,21 @@ def evidence_page(
         ids = sorted(fact[query.set + "_ids"])
         calculation = {k: v for k, v in fact.items() if k not in ("support_ids", "base_ids")}
 
-    cursor = Cursor(
-        secret, ("evidence", owner, str(run_id), query.fact_id, query.set, "evidence_id asc")
-    )
+    # All retained rows match every required skill. Additional positive spans
+    # are preferences. Preserve ID order for ties and for the default API.
+    if query.order == "relevance":
+        ids.sort(key=lambda eid: -len(items[eid]["skill_spans"]))
+
+    ordering = "relevance" if query.order == "relevance" else "evidence_id asc"
+    cursor = Cursor(secret, ("evidence", owner, str(run_id), query.fact_id, query.set, ordering))
 
     if query.cursor is not None:
         key = cursor.decode(query.cursor)
 
-        if key not in items:
+        if key not in ids:
             raise InvalidInput("Invalid evidence cursor.")
 
-        ids = ids[bisect_right(ids, key) :]
+        ids = ids[ids.index(key) + 1 :]
 
     page = ids[: query.limit]
 

@@ -164,7 +164,7 @@ async def test_retry_and_filtered_counts(server):
         assert items[3]["payload"] == choice.model_dump()
         assert items[6]["payload"] == dict(days=30, page=1, raw=6, duplicates=1, eligible=5)
         assert items[9]["payload"] == dict(
-            raw=6, duplicates=1, eligible=5, reason="SCOPE_EXHAUSTED"
+            raw=6, duplicates=1, eligible=5, reason="SCOPE_EXHAUSTED", exclusions={}
         )
         assert items[11]["payload"] == dict(batch=1, analysed=5, failed=0, skipped=0)
 

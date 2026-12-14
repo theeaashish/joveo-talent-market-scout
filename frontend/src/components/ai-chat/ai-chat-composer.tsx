@@ -66,6 +66,8 @@ export interface AiChatComposerProps extends AddMenuProps {
   modelSelectorDisabled?: boolean;
   effortSelectorDisabled?: boolean;
   modeSelectorDisabled?: boolean;
+  showModelMenu?: boolean;
+  showAddMenu?: boolean;
 
   status?: ComposerStatus;
 
@@ -75,7 +77,7 @@ export interface AiChatComposerProps extends AddMenuProps {
   attachments?: ComposerAttachment[];
 
   onSubmit: (data: ComposerSubmitData) => void;
-  onCancel: () => void;
+  onCancel?: () => void;
 
   onVoiceClick?: () => void;
 
@@ -118,6 +120,8 @@ export const AiChatComposer = memo(function AiChatComposer({
   modelSelectorDisabled = false,
   effortSelectorDisabled = false,
   modeSelectorDisabled = false,
+  showModelMenu = true,
+  showAddMenu = true,
   status = "idle",
   mode = "chat",
   onModeChange,
@@ -135,6 +139,7 @@ export const AiChatComposer = memo(function AiChatComposer({
   onProjectClick,
   projectControl,
   contextUsage,
+  sections,
   onFilesClick,
   onGoalClick,
   onPlanClick,
@@ -194,6 +199,7 @@ export const AiChatComposer = memo(function AiChatComposer({
 
   const addMenuProps: AddMenuProps = {
     disabled: controlsDisabled,
+    sections,
     onFilesClick,
     onGoalClick,
     onPlanClick,
@@ -207,7 +213,7 @@ export const AiChatComposer = memo(function AiChatComposer({
     if (isCancelling) return;
 
     if (isGenerating) {
-      onCancel();
+      onCancel?.();
       return;
     }
 
@@ -293,7 +299,10 @@ export const AiChatComposer = memo(function AiChatComposer({
           ref={containerRef}
           onMouseDown={handleContainerMouseDown}
           className={cn(
-            "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center transition-[border-color,box-shadow,border-radius,padding] duration-150 ease-out",
+            "relative grid items-center transition-[border-color,box-shadow,border-radius,padding] duration-150 ease-out",
+            showAddMenu
+              ? "grid-cols-[auto_minmax(0,1fr)_auto]"
+              : "grid-cols-[minmax(0,1fr)_auto] ps-2.5",
             "border border-zinc-200/80 bg-white/95 dark:border-zinc-800 dark:bg-zinc-900/95",
             "shadow-[0_2px_8px_rgba(0,0,0,0.04),0_12px_24px_-8px_rgba(0,0,0,0.06)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.4)]",
             "focus-within:border-zinc-200/80 dark:focus-within:border-zinc-800",
@@ -302,24 +311,30 @@ export const AiChatComposer = memo(function AiChatComposer({
               : "gap-x-1.5 rounded-[28px] p-1.5",
           )}
         >
-          <div
-            ref={addMenuRef}
-            className={cn(
-              "shrink-0 justify-self-start",
-              isMultiline
-                ? "col-start-1 row-start-2 pt-1"
-                : "col-start-1 row-start-1",
-            )}
-          >
-            <AddMenu {...addMenuProps} />
-          </div>
+          {showAddMenu && (
+            <div
+              ref={addMenuRef}
+              className={cn(
+                "shrink-0 justify-self-start",
+                isMultiline
+                  ? "col-start-1 row-start-2 pt-1"
+                  : "col-start-1 row-start-1",
+              )}
+            >
+              <AddMenu {...addMenuProps} />
+            </div>
+          )}
 
           <div
             className={cn(
               "min-w-0",
               isMultiline
-                ? "col-span-3 row-start-1 w-full px-2 pt-1 pb-1"
-                : "col-start-2 row-start-1 px-1",
+                ? showAddMenu
+                  ? "col-span-3 row-start-1 w-full px-2 pt-1 pb-1"
+                  : "col-span-2 row-start-1 w-full px-1 pt-1 pb-1"
+                : showAddMenu
+                  ? "col-start-2 row-start-1 px-1"
+                  : "col-start-1 row-start-1 px-1.5",
             )}
           >
             <textarea
@@ -345,8 +360,12 @@ export const AiChatComposer = memo(function AiChatComposer({
             className={cn(
               "shrink-0 justify-self-end",
               isMultiline
-                ? "col-start-3 row-start-2 pt-1"
-                : "col-start-3 row-start-1",
+                ? showAddMenu
+                  ? "col-start-3 row-start-2 pt-1"
+                  : "col-start-2 row-start-2 pt-1"
+                : showAddMenu
+                  ? "col-start-3 row-start-1"
+                  : "col-start-2 row-start-1",
             )}
           >
             <ComposerActions
@@ -355,6 +374,7 @@ export const AiChatComposer = memo(function AiChatComposer({
               onModelChange={onModelChange}
               onEffortChange={onEffortChange}
               disabled={controlsDisabled}
+              showModelMenu={showModelMenu}
               modelSelectorDisabled={modelSelectorDisabled}
               effortSelectorDisabled={effortSelectorDisabled}
               isGenerating={isGenerating}

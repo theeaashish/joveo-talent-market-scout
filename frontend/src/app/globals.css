@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 @import "./beautifui/sidebar-nav.css";
 
+@source "../../node_modules/streamdown/dist/*.js";
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -83,6 +85,9 @@
   --color-line-strong: var(--line-strong);
   --color-accent-ink: var(--accent-ink);
   --color-accent-tint: var(--accent-tint);
+  --color-green: var(--green);
+  --color-orange: var(--orange);
+  --color-red: var(--red);
 
   --shadow-hairline: var(--shadow-hairline);
   --shadow-btn: var(--shadow-btn);
@@ -127,11 +132,11 @@
   --border: var(--color-neutral-200);
   --input: var(--color-neutral-200);
   --ring: var(--color-accent-500);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  --chart-1: var(--color-accent-600);
+  --chart-2: var(--color-accent-400);
+  --chart-3: var(--green);
+  --chart-4: var(--orange);
+  --chart-5: var(--ink-3);
   --radius: 0.625rem;
   --sidebar: var(--color-neutral-100);
   --sidebar-foreground: var(--color-neutral-950);
@@ -180,6 +185,9 @@
   --field: #f7f7f7;
   --accent-ink: var(--color-accent-600);
   --accent-tint: color-mix(in srgb, var(--color-accent-500) 14%, transparent);
+  --green: oklch(0.603 0.155 150.883);
+  --orange: oklch(0.689 0.179 49.902);
+  --red: oklch(0.621 0.192 23.042);
 
   --shadow-hairline: 0 0 0 1px var(--line);
   --shadow-btn: 0 0 0 1px var(--line-strong), 0 1px 2px oklch(0 0 0 / 0.05);
@@ -207,11 +215,11 @@
   --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 14%);
   --ring: var(--color-accent-500);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  --chart-1: var(--color-accent-400);
+  --chart-2: var(--color-accent-500);
+  --chart-3: var(--green);
+  --chart-4: var(--orange);
+  --chart-5: var(--ink-3);
   --sidebar: oklch(0.115 0 0);
   --sidebar-foreground: oklch(0.965 0 0);
   --sidebar-primary: var(--color-accent-500);
@@ -243,6 +251,9 @@
   --field: oklch(0.195 0.003 264);
   --accent-ink: var(--color-accent-400);
   --accent-tint: color-mix(in srgb, var(--color-accent-500) 18%, transparent);
+  --green: oklch(0.705 0.154 153.814);
+  --orange: oklch(0.746 0.156 55.642);
+  --red: oklch(0.666 0.18 21.433);
 
   --shadow-hairline: 0 0 0 1px var(--line);
   --shadow-btn: 0 0 0 1px oklch(1 0 0 / 0.1), 0 1px 2px oklch(0 0 0 / 0.35);
@@ -325,6 +336,78 @@
   }
 }
 
+@keyframes shimmer-text {
+  from {
+    background-position: 150% center;
+  }
+  to {
+    background-position: -50% center;
+  }
+}
+
+.thought-shimmer {
+  color: var(--ink-2);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .thought-shimmer {
+    color: transparent;
+    background-image: linear-gradient(
+      90deg,
+      var(--ink-3) 25%,
+      var(--ink) 50%,
+      var(--ink-3) 75%
+    );
+    background-size: 200% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    animation: shimmer-text 2.4s linear infinite;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animated-underline {
+  position: relative;
+  display: inline-block;
+}
+
+.animated-underline::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1px;
+  content: "";
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 280ms var(--ease-link);
+}
+
+a:hover .animated-underline::after,
+a:focus-visible .animated-underline::after {
+  transform: scaleX(1);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -373,6 +456,29 @@
 .shell-scroll::-webkit-scrollbar-thumb {
   background: var(--line-strong);
   border-radius: 9999px;
+}
+
+.thought-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.thought-scroll::-webkit-scrollbar {
+  width: 3px;
+  height: 3px;
+}
+
+.thought-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thought-scroll::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 9999px;
+}
+
+.thought-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-3);
 }
 
 @media (prefers-reduced-motion: reduce) {

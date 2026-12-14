@@ -1,5 +1,10 @@
 export { AiChatComposer, type AiChatComposerProps } from "./ai-chat-composer";
-export { AddMenu, type AddMenuProps } from "./add-menu";
+export {
+  AddMenu,
+  type AddMenuItem,
+  type AddMenuProps,
+  type AddMenuSection,
+} from "./add-menu";
 export { ModelMenu, type ModelMenuProps } from "./model-menu";
 export { ProjectMenu, type ProjectMenuProps } from "./project-menu";
 export { EffortSlider, type EffortSliderProps } from "./effort-slider";

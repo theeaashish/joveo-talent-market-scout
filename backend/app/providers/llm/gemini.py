@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import httpx
+import structlog
 from langchain_core.exceptions import (
     ModelConnectionError,
     ModelError,
@@ -17,11 +18,13 @@ from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from app.agent.prompts.intake import IntakeContext, messages
 from app.agent.schemas.analysis import BatchExtraction, BriefDraft
 from app.agent.schemas.intake import ExtractedScope
+
+logger = structlog.get_logger(__name__)
 
 PRIMARY = "gemini-3.5-flash-lite"
 FALLBACK = "gemini-3.1-flash-lite"
@@ -36,6 +39,10 @@ class Unavailable(Exception):
         self.delay = delay
 
 
+class SchemaRejected(Unavailable):
+    """The same response format cannot be used for another batch."""
+
+
 class QuotaExceeded(Unavailable):
     """A daily refusal or a rate limit that may clear after one backoff."""
 
@@ -46,6 +53,13 @@ def provider_failure(error: Exception) -> Unavailable:
     code = getattr(cause, "code", None) or getattr(
         getattr(cause, "response", None), "status_code", None
     )
+
+    if code == 400:
+        # Never log provider bodies: they can echo prompts or private job data.
+        if "too many states" in str(cause).lower() and "schema" in str(cause).lower():
+            logger.warning("gemini_request_rejected", status=400, reason="schema_complexity")
+            return SchemaRejected()
+        logger.warning("gemini_request_rejected", status=400, reason="invalid_request")
 
     if code != 429 and not isinstance(error, ModelRateLimitError):
         return Unavailable(retry_delay(error))
@@ -137,6 +151,16 @@ def check_response(raw: AIMessage) -> None:
         raise Unavailable()
 
 
+def response_schema(schema: type[BaseModel]) -> type[BaseModel] | dict:
+    """Keep the batch size constraint local to avoid Gemini's grammar state limit."""
+    if schema is not BatchExtraction:
+        return schema
+
+    wire = schema.model_json_schema()
+    wire["properties"]["rows"].pop("maxItems", None)
+    return wire
+
+
 def structured(
     api_key: SecretStr,
     schema: type[BaseModel],
@@ -161,7 +185,7 @@ def structured(
             if stack:
                 stack.push_async_callback(chat.aclose)
             clients[model] = chat.with_structured_output(
-                schema, method="json_schema", include_raw=True
+                response_schema(schema), method="json_schema", include_raw=True
             )
 
         try:
@@ -175,10 +199,11 @@ def structured(
         # Reject LangChain's partial JSON repairs. A complete but malformed array
         # can still be assessed row by row after the one correction attempt.
         payload = json.loads(raw.text)
-        if result["parsing_error"]:
+        try:
+            return schema.model_validate(payload)
+        except ValidationError:
+            # The batch validator can salvage individually grounded rows.
             return payload
-
-        return schema.model_validate(payload)
 
     return generate
 

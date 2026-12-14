@@ -11,6 +11,7 @@ export const evidenceFiltersSchema = z.strictObject({
     .optional(),
   set: z.enum(["support", "base"]).default("support"),
   limit: pageLimit,
+  order: z.enum(["id", "relevance"]).optional(),
 });
 
 const timestamp = z.iso.datetime({ offset: true });

@@ -29,6 +29,7 @@ class SearchPlan(Contract):
     seniority: Level | None
     work_mode: Mode
     required_skills: Skills
+    preferred_skills: Skills = Field(default_factory=list)
     currency_decision: CurrencyDecision
     as_of: AwareDatetime
     windows_days: list[int] = Field(default_factory=lambda: [30, 45, 60])

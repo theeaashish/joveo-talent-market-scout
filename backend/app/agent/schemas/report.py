@@ -323,6 +323,7 @@ class Report(Contract):
         if (
             self.as_of != plan.as_of
             or self.scope.currency_decision != plan.currency_decision
+            or self.scope.preferred_skills != plan.preferred_skills
             or self.scope.role != plan.role
             or self.scope.location != plan.location
             or self.scope.country != plan.country

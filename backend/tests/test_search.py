@@ -751,3 +751,99 @@ async def test_oversized_page_and_safe_fields():
     assert first.title == TITLE and "@" not in first.snippet
     assert first.salary_min == "90000" and first.salary_is_predicted is False
     assert state["candidates"]["p0002"].salary_is_predicted is None
+
+
+async def test_rank_preferences_without_dropping_requirements():
+    """A stalled title can widen while required Python and seniority stay mandatory."""
+    from app.agent.activity import observing
+
+    request = "Senior Backend Engineer, Bangalore, India. Python required, AWS preferred."
+    extract = AsyncMock(
+        return_value=output(
+            role="Senior Backend Engineer",
+            seniority="Senior",
+            required_skills=["Python"],
+            preferred_skills=["AWS", "python", "Java"],
+        )
+    )
+    select = AsyncMock(
+        side_effect=[
+            message(call(query="Senior Backend Engineer")),
+            message(call(query="Backend Engineer", days=45)),
+        ]
+    )
+    pages = [
+        [job(1, title="Senior Backend Engineer", description="AWS")],
+        [job(2, title="Junior Backend Engineer", description="Python")],
+        [
+            job(3, title="Backend Engineer", description="Senior Python"),
+            job(4, title="Backend Engineer", description="Senior Python AWS"),
+        ],
+    ]
+    events = {}
+
+    async def observe(kind, payload):
+        """Capture the same lifecycle events as the API."""
+        events[kind] = payload
+
+    with observing(observe):
+        async with mock_client(pages, []) as client:
+            graph = build_graph(
+                extract,
+                markets=MARKETS,
+                jobs=provider(client),
+                select=select,
+                limits=SearchLimits(max_requests=6, page_size=50),
+                checkpointer=InMemorySaver(),
+            )
+            result = await start(graph, bootstrap(HiringRequest(request_text=request, target=2)))
+    state = result.values
+    assert state["route"] == "analysis_ready"
+    assert state["plan"].preferred_skills == ["AWS"]
+    assert state["eligible_ids"] == ["p0003", "p0004"]
+    assert state["candidates"]["p0003"].skill_spans == {"Python": "Python"}
+    assert state["candidates"]["p0004"].skill_spans == {"Python": "Python", "AWS": "AWS"}
+    assert events["search_finished"]["exclusions"] == {"skill:Python": 1, "seniority": 1}
+
+
+def test_preferred_evidence_order_is_stable_across_pages():
+    """Default ordering stays unchanged and ranked cursors cannot cross sort modes."""
+    from uuid import uuid4
+
+    from app.modules.research.evidence import evidence_page
+    from app.modules.research.schemas import EvidenceQuery
+    from app.modules.research.service import InvalidInput
+
+    run_id = uuid4()
+    index = {
+        "items": {
+            eid: {"evidence_id": eid, "skill_spans": spans}
+            for eid, spans in [("p0001", {}), ("p0002", {"AWS": "AWS"}), ("p0003", {"AWS": "AWS"})]
+        }
+    }
+
+    def page(**options):
+        """Read one item per page."""
+        return evidence_page(index, run_id, EvidenceQuery(limit=1, **options), "owner", b"secret")
+
+    assert page().items[0]["evidence_id"] == "p0001"
+    first = page(order="relevance")
+    assert first.items[0]["evidence_id"] == "p0002"
+    second = page(order="relevance", cursor=first.next_cursor)
+    assert second.items[0]["evidence_id"] == "p0003"
+    last = page(order="relevance", cursor=second.next_cursor)
+    assert last.items[0]["evidence_id"] == "p0001"
+    assert last.next_cursor is None
+    with pytest.raises(InvalidInput):
+        page(cursor=first.next_cursor)
+
+
+async def test_last_request_can_promote_date_only_matches():
+    """Expand both remaining windows without another model or provider call."""
+    state, requests = await run(
+        [[job(1, 55)]], limits=SearchLimits(), target=1, scope=output(candidate_titles=[ALT])
+    )
+    assert len(requests) == 1
+    assert [attempt.days for attempt in state["attempts"]] == [30, 45, 60]
+    assert state["stop_reason"] == "TARGET_MET"
+    assert state["eligible_ids"] == ["p0001"]

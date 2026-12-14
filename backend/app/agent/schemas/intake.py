@@ -101,6 +101,7 @@ class ExtractedScope(Contract):
     work_mode: Mode | None
     required_skills: Skills | None
     currency: Currency | None
+    preferred_skills: Skills = Field(default_factory=list)
     prose_conflicts: list[ScopeField]
     country: str | None
     locality: Name | None
@@ -132,7 +133,10 @@ class ExtractedScope(Contract):
             raise ValueError("Invalid ISO country")
 
         if self.geography in ("city", "region", "statewide") and not self.locality:
-            raise ValueError("Missing locality")
+            if self.location:
+                object.__setattr__(self, "locality", self.location.strip())
+            else:
+                raise ValueError("Missing locality")
 
         if self.geography in ("missing", "country") and self.locality:
             raise ValueError("Unexpected locality")
@@ -186,6 +190,7 @@ class ScopeDraft(Contract):
     seniority: Level | None
     work_mode: Mode
     required_skills: Skills
+    preferred_skills: Skills = Field(default_factory=list)
     currency_decision: CurrencyDecision
     provenance: dict[ScopeField, Source]
     overrides: dict[ScopeField, str | list[str] | None]

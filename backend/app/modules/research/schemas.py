@@ -49,6 +49,7 @@ class EvidenceQuery(BaseModel, extra="forbid"):
 
     fact_id: str | None = Field(default=None, min_length=1, max_length=200)
     set: Literal["support", "base"] = "support"
+    order: Literal["id", "relevance"] = "id"
     cursor: str | None = Field(default=None, max_length=512)
     limit: int = Field(default=20, ge=1, le=100)
 

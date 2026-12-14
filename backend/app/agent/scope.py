@@ -3,6 +3,7 @@ from collections.abc import Mapping
 import pycountry
 
 from app.agent.questions import QUESTIONS, WORK_MODES, is_vague
+from app.agent.relevance import key as normalize
 from app.agent.schemas.intake import (
     CurrencyDecision,
     Exchange,
@@ -116,6 +117,8 @@ def apply_answers(
             else None,
             geography=previous.geography,
         )
+    elif not data.country and previous.country and previous.geography == "region":
+        values["country"] = previous.country
 
     if "role" not in resolved:
         values.update(candidate_titles=previous.candidate_titles, ambiguous_role=False)
@@ -123,8 +126,23 @@ def apply_answers(
     return data.model_copy(update=values)
 
 
+def _infer_region_country(place: str, markets: Mapping[str, str | None]) -> str | None:
+    """Return the unique supported market code whose subdivision matches place, if unambiguous."""
+    target = place.strip().casefold()
+    if not target:
+        return None
+    matches: list[str] = []
+    for code in markets:
+        subdivisions = pycountry.subdivisions.get(country_code=code) or []
+        if any(sub.name.casefold() == target for sub in subdivisions):
+            matches.append(code)
+    return matches[0] if len(matches) == 1 else None
+
+
 def resolve_location(
-    data: ExtractedScope, issues: dict[ScopeField, Issue]
+    data: ExtractedScope,
+    issues: dict[ScopeField, Issue],
+    markets: Mapping[str, str | None] | None = None,
 ) -> tuple[str | None, str | None]:
     """Normalize location and country codes and record missing, ambiguous, or region issues."""
     place = (data.location or "").strip()
@@ -136,6 +154,9 @@ def resolve_location(
 
     if locality and locality.casefold() not in place.casefold():
         raise ValueError("Locality does not match effective location")
+
+    if not country and data.geography == "region" and place and markets:
+        country = _infer_region_country(place, markets)
 
     if locality.casefold() in {"bangalore", "bengaluru"}:
         locality = "Bengaluru"
@@ -223,10 +244,19 @@ def resolve(
     role = (data.role or "").strip()
     if not role:
         issues.setdefault("role", Issue(field="role", reason="missing"))
-    elif data.ambiguous_role or role.casefold() in {"engineer", "engineers"}:
+    elif data.ambiguous_role or role.casefold() in {
+        "engineer",
+        "engineers",
+        "job",
+        "jobs",
+        "role",
+        "roles",
+        "position",
+        "positions",
+    }:
         issues.setdefault("role", Issue(field="role", reason="ambiguous"))
 
-    location, country = resolve_location(data, issues)
+    location, country = resolve_location(data, issues, markets)
     currency = resolve_currency(
         data.currency,
         markets.get(country) if country else None,
@@ -253,6 +283,17 @@ def resolve(
         ):
             region = previous.location
 
+    # An unrelated clarification must never replace the original preferences.
+    preferred = previous.preferred_skills if previous else data.preferred_skills
+    request_text = (state["request"].request_text or "").casefold()
+    ranked = {
+        normalize(skill): skill.strip()
+        for skill in preferred
+        if skill.strip().casefold() in request_text and normalize(skill)
+    }
+    for skill in unique.values():
+        ranked.pop(normalize(skill), None)
+
     scope = ScopeDraft(
         role=role or None,
         candidate_titles=[] if "role" in issues else data.candidate_titles,
@@ -263,6 +304,7 @@ def resolve(
         seniority=(data.seniority or "").strip() or None,
         work_mode=data.work_mode or "any",
         required_skills=list(unique.values()),
+        preferred_skills=list(ranked.values()),
         currency_decision=currency,
         provenance=sources,
         overrides=overrides,

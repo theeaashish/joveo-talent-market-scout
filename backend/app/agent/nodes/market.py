@@ -46,8 +46,18 @@ async def analyse(state: SearchState, generate: Generation, budget: Budget) -> d
     outcomes: dict[str, BatchOutcome] = {}
 
     for batch in state["batches"]:
-        assigned = [state["candidates"][eid] for eid in batch.ids]
-        result = await analyse_batch(batch, state["plan"], assigned, generate, budget)
+        if budget.schema_rejected:
+            result = BatchOutcome(
+                batch_id=batch.batch_id,
+                rows={},
+                failed=[],
+                skipped=batch.ids,
+                attempts=0,
+                warnings=["ANALYSIS_SCHEMA_REJECTED"],
+            )
+        else:
+            assigned = [state["candidates"][eid] for eid in batch.ids]
+            result = await analyse_batch(batch, state["plan"], assigned, generate, budget)
         outcomes[batch.batch_id] = result
 
         await emit(
@@ -58,7 +68,10 @@ async def analyse(state: SearchState, generate: Generation, budget: Budget) -> d
             skipped=len(result.skipped),
         )
 
-    return dict(outcomes=outcomes, usage=budget.calls)
+    warnings = state["warnings"].copy()
+    if budget.schema_rejected:
+        warnings.append("ANALYSIS_SCHEMA_REJECTED")
+    return dict(outcomes=outcomes, usage=budget.calls, warnings=warnings)
 
 
 async def merge(state: SearchState) -> dict:
@@ -83,6 +96,17 @@ async def merge(state: SearchState) -> dict:
 
     try:
         rows = merge_rows(ids, state["batches"], outcomes)
+
+        if not rows and "ANALYSIS_SCHEMA_REJECTED" in warnings:
+            return dict(
+                warnings=warnings,
+                route="stop",
+                problem=RunProblem(
+                    code="ANALYSIS_FAILED",
+                    message="Gemini rejected the job analysis response format.",
+                    recovery="The analysis schema needs updating. Changing your search won’t help.",
+                ),
+            )
 
         if not rows:
             return dict(

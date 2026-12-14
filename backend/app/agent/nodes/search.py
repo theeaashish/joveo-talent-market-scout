@@ -47,9 +47,16 @@ def plan_search(state: AgentState, source: str, limits: SearchLimits) -> dict:
             )
         }
 
+    variants = equivalent_titles(scope.role, scope.candidate_titles)
+    # A title may omit the level when the snippet confirms it. Keep the
+    # independent seniority check even when the provider query is broader.
+    prefix, _, title = scope.role.partition(" ")
+    if scope.seniority and key(prefix) == key(scope.seniority) and key(title):
+        variants = list(dict.fromkeys([title.strip(), *variants]))[:2]
+
     plan = SearchPlan(
         role=scope.role,
-        variants=equivalent_titles(scope.role, scope.candidate_titles),
+        variants=variants,
         country=scope.country,
         location=scope.location,
         region=scope.region,
@@ -57,6 +64,7 @@ def plan_search(state: AgentState, source: str, limits: SearchLimits) -> dict:
         work_mode=scope.work_mode,
         seniority=scope.seniority,
         required_skills=scope.required_skills,
+        preferred_skills=scope.preferred_skills,
         currency_decision=scope.currency_decision,
         as_of=datetime.now(UTC),
         source=source,
@@ -228,7 +236,18 @@ def stop_reason(state: SearchState) -> StopReason | None:
     if problem := state.get("problem"):
         return "BUDGET" if problem.code == "BUDGET_EXHAUSTED" else "MODEL_ERROR"
 
-    if outcome == "budget":
+    # Widening the local age filter costs no provider or model calls. A
+    # final page can still contain useful evidence outside the current window.
+    promotable = state["round_index"] < len(plan.windows_days) - 1 and any(
+        p.exclusions == ["too_old"]
+        and p.created
+        and plan.as_of - p.created <= timedelta(days=plan.windows_days[-1])
+        for p in state["candidates"].values()
+    )
+    if not within_limits(state) and promotable:
+        return None
+
+    if any(a.outcome == "budget" for a in state["attempts"]):
         return "BUDGET"
 
     if outcome == "local" and available_queries(state):
@@ -237,12 +256,7 @@ def stop_reason(state: SearchState) -> StopReason | None:
     if state["round_index"] == len(plan.windows_days) - 1:
         return "STALLED" if stalled(state) else "ROUNDS_EXHAUSTED"
 
-    if not available_queries(state) and not any(
-        p.exclusions == ["too_old"]
-        and p.created
-        and plan.as_of - p.created <= timedelta(days=plan.windows_days[-1])
-        for p in state["candidates"].values()
-    ):
+    if not available_queries(state) and not promotable:
         return "STALLED" if stalled(state) else "SCOPE_EXHAUSTED"
 
     return None if within_limits(state) else "BUDGET"
@@ -253,7 +267,11 @@ def next_search(state: SearchState) -> Literal["choose", "broaden", "finish"]:
     if stop_reason(state):
         return "finish"
 
-    if state["attempts"][-1].outcome == "local" and available_queries(state):
+    if (
+        state["attempts"][-1].outcome == "local"
+        and within_limits(state)
+        and available_queries(state)
+    ):
         return "choose"
 
     return "broaden"
@@ -293,14 +311,27 @@ def finish(state: SearchState) -> dict:
     else:
         route = "stop"
         if not problem:
-            problem = RunProblem(
-                code="BUDGET_EXHAUSTED"
-                if reason == "BUDGET"
-                else "SEARCH_STALLED"
-                if reason == "STALLED"
-                else "SOURCE_UNAVAILABLE",
-                message="Collection ended without a complete search or usable evidence.",
-                recovery="Check the search history, provider access and budget before retrying.",
-            )
+            stats = state["stats"]
+            if reason == "BUDGET":
+                problem = RunProblem(
+                    code="BUDGET_EXHAUSTED",
+                    message=(
+                        f"Search limit reached after {stats.requests} provider requests. "
+                        f"None of the {stats.raw} listings matched all filters."
+                    ),
+                    recovery="Try a broader title or mark optional skills as preferred.",
+                )
+            elif reason == "STALLED":
+                problem = RunProblem(
+                    code="SEARCH_STALLED",
+                    message="The search stopped returning new matches.",
+                    recovery="Try another job title or widen the location.",
+                )
+            else:
+                problem = RunProblem(
+                    code="SOURCE_UNAVAILABLE",
+                    message="The job provider could not complete the search.",
+                    recovery="Check provider access and quota, then try again.",
+                )
 
     return dict(route=route, stop_reason=reason, problem=problem, warnings=warnings)

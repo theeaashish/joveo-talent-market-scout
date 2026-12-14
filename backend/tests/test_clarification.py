@@ -314,6 +314,47 @@ async def test_reassessment_failure_keeps_previous_scope_and_answers():
     assert len(result.values["intake_attempts"]) == extract.await_count == 3
 
 
+async def test_region_clarification_inherits_inferred_country_for_city_choice():
+    """Verify selecting a bare city name after a region prompt resolves without a second round."""
+    graph, thread, _, first = await run_with_saver(
+        HiringRequest(request_text="research about the jobs in texas"),
+        output(
+            role="jobs",
+            location="texas",
+            locality=None,
+            country=None,
+            geography="region",
+            ambiguous_role=False,
+            suggestions=[
+                {"field": "role", "options": ["Software Engineer", "Data Analyst"]},
+                {"field": "location", "options": ["Austin", "Dallas", "Houston", "San Antonio"]},
+            ],
+        ),
+        output(
+            role="Software Engineer",
+            location="San Antonio",
+            locality="San Antonio",
+            country=None,
+            geography="city",
+        ),
+    )
+    pause = pending_clarification(first)
+    assert pause and [q.field for q in pause.questions] == ["role", "location"]
+
+    final = await resume(
+        graph,
+        thread,
+        reply(pause, q1="Software Engineer", q2="San Antonio"),
+    )
+    assert pending_clarification(final) is None
+    assert final.values["route"] == "plan"
+    scope = final.values["scope"]
+    assert scope.role == "Software Engineer"
+    assert scope.location == "San Antonio"
+    assert scope.country == "US"
+    assert scope.region == "texas"
+
+
 def test_checkpoint_dsn():
     """Verify checkpoint_dsn maps asyncpg TLS options and rejects conflicting dbname."""
     dsn = checkpoint_dsn(

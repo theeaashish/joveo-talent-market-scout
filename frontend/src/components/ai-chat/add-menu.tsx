@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState, type ReactNode } from "react";
 import {
   Code,
   FileText,
@@ -24,8 +24,23 @@ import {
   popoverSurfaceClassName,
 } from "./popover-surface";
 
+export interface AddMenuItem {
+  id: string;
+  icon: ReactNode;
+  title: string;
+  desc?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}
+
+export interface AddMenuSection {
+  heading: string;
+  items: readonly AddMenuItem[];
+}
+
 export interface AddMenuProps {
   disabled?: boolean;
+  sections?: readonly AddMenuSection[];
 
   onFilesClick?: () => void;
   onGoalClick?: () => void;
@@ -39,6 +54,7 @@ export interface AddMenuProps {
 /** "+" button that opens the "Add / Plugins" popover. */
 export function AddMenu({
   disabled = false,
+  sections,
   onFilesClick,
   onGoalClick,
   onPlanClick,
@@ -95,77 +111,105 @@ export function AddMenu({
         sideOffset={12}
         className={cn(popoverSurfaceClassName, "w-80 max-w-[calc(100vw-2rem)]")}
       >
-        <p className={cn(menuHeadingClassName, "pt-2")}>Add</p>
+        {sections ? (
+          sections.map((section, index) => (
+            <Fragment key={section.heading}>
+              {index > 0 && <MenuDivider />}
+              <p
+                className={cn(
+                  menuHeadingClassName,
+                  index === 0 ? "pt-2" : "pt-1.5",
+                )}
+              >
+                {section.heading}
+              </p>
+              {section.items.map((item) => (
+                <MenuRow
+                  key={item.id}
+                  icon={item.icon}
+                  title={item.title}
+                  desc={item.desc}
+                  onClick={() => handleAction(item.onClick)}
+                  disabled={disabled || item.disabled || !item.onClick}
+                />
+              ))}
+            </Fragment>
+          ))
+        ) : (
+          <>
+            <p className={cn(menuHeadingClassName, "pt-2")}>Add</p>
 
-        <MenuRow
-          icon={<Paperclip className="size-4 shrink-0" />}
-          title="Files and folders"
-          onClick={() => handleAction(onFilesClick)}
-          disabled={disabled || !onFilesClick}
-        />
-        <MenuRow
-          icon={<Locate className="size-4 shrink-0" />}
-          title="Goal"
-          desc="Set a goal for faster results"
-          onClick={() => handleAction(onGoalClick)}
-          disabled={disabled || !onGoalClick}
-        />
-        <MenuRow
-          icon={<SlidersHorizontal className="size-4 shrink-0" />}
-          title="Plan mode"
-          desc="Manage complex tasks"
-          onClick={() => handleAction(onPlanClick)}
-          disabled={disabled || !onPlanClick}
-        />
+            <MenuRow
+              icon={<Paperclip className="size-4 shrink-0" />}
+              title="Files and folders"
+              onClick={() => handleAction(onFilesClick)}
+              disabled={disabled || !onFilesClick}
+            />
+            <MenuRow
+              icon={<Locate className="size-4 shrink-0" />}
+              title="Goal"
+              desc="Set a goal for faster results"
+              onClick={() => handleAction(onGoalClick)}
+              disabled={disabled || !onGoalClick}
+            />
+            <MenuRow
+              icon={<SlidersHorizontal className="size-4 shrink-0" />}
+              title="Plan mode"
+              desc="Manage complex tasks"
+              onClick={() => handleAction(onPlanClick)}
+              disabled={disabled || !onPlanClick}
+            />
 
-        <MenuDivider />
+            <MenuDivider />
 
-        <p className={cn(menuHeadingClassName, "pt-1.5")}>Plugins</p>
+            <p className={cn(menuHeadingClassName, "pt-1.5")}>Plugins</p>
 
-        <MenuRow
-          icon={
-            <PluginIcon className="bg-accent-600">
-              <FileText className="size-3.5" />
-            </PluginIcon>
-          }
-          title="Documents"
-          desc="Create and edit documents"
-          onClick={() => handleAction(onDocumentsClick)}
-          disabled={disabled || !onDocumentsClick}
-        />
-        <MenuRow
-          icon={
-            <PluginIcon className="bg-sky-500">
-              <Sheet className="size-3.5" />
-            </PluginIcon>
-          }
-          title="Spreadsheets"
-          desc="Generate spreadsheets"
-          onClick={() => handleAction(onSpreadsheetsClick)}
-          disabled={disabled || !onSpreadsheetsClick}
-        />
-        <MenuRow
-          icon={
-            <PluginIcon className="bg-violet-500">
-              <Presentation className="size-3.5" />
-            </PluginIcon>
-          }
-          title="Presentations"
-          desc="Create marketing assets"
-          onClick={() => handleAction(onPresentationsClick)}
-          disabled={disabled || !onPresentationsClick}
-        />
-        <MenuRow
-          icon={
-            <PluginIcon className="bg-emerald-500">
-              <Code className="size-3.5" />
-            </PluginIcon>
-          }
-          title="Code blocks"
-          desc="Write and edit existing code"
-          onClick={() => handleAction(onCodeClick)}
-          disabled={disabled || !onCodeClick}
-        />
+            <MenuRow
+              icon={
+                <PluginIcon className="bg-accent-600">
+                  <FileText className="size-3.5" />
+                </PluginIcon>
+              }
+              title="Documents"
+              desc="Create and edit documents"
+              onClick={() => handleAction(onDocumentsClick)}
+              disabled={disabled || !onDocumentsClick}
+            />
+            <MenuRow
+              icon={
+                <PluginIcon className="bg-sky-500">
+                  <Sheet className="size-3.5" />
+                </PluginIcon>
+              }
+              title="Spreadsheets"
+              desc="Generate spreadsheets"
+              onClick={() => handleAction(onSpreadsheetsClick)}
+              disabled={disabled || !onSpreadsheetsClick}
+            />
+            <MenuRow
+              icon={
+                <PluginIcon className="bg-violet-500">
+                  <Presentation className="size-3.5" />
+                </PluginIcon>
+              }
+              title="Presentations"
+              desc="Create marketing assets"
+              onClick={() => handleAction(onPresentationsClick)}
+              disabled={disabled || !onPresentationsClick}
+            />
+            <MenuRow
+              icon={
+                <PluginIcon className="bg-emerald-500">
+                  <Code className="size-3.5" />
+                </PluginIcon>
+              }
+              title="Code blocks"
+              desc="Write and edit existing code"
+              onClick={() => handleAction(onCodeClick)}
+              disabled={disabled || !onCodeClick}
+            />
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );

@@ -41,7 +41,9 @@ async def test_rolling_windows(calls, cost):
 async def test_daily_headroom_restart_and_lower_limits():
     """Verify RPD exhaustion, cold-start pacing, and strict RPM/TPM validation."""
     clock = Clock()
-    quota = Limiter(ModelLimits(daily_used=399), clock=clock, sleep=clock.sleep)
+    quota = Limiter(
+        ModelLimits(daily_used=399, recent_unknown=True), clock=clock, sleep=clock.sleep
+    )
 
     assert await quota.reserve(120, 61) and clock.now == 60
     assert await quota.reserve(120, 470) is None

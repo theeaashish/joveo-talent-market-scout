@@ -177,6 +177,11 @@ def build_graph(
                 duplicates=stats.duplicates,
                 eligible=stats.retained,
                 reason=update["stop_reason"],
+                exclusions={
+                    **stats.exclusions,
+                    **({"malformed": stats.malformed} if stats.malformed else {}),
+                    **({"skipped": stats.skipped} if stats.skipped else {}),
+                },
             )
 
             return {**update, "active_seconds": clock.elapsed()}

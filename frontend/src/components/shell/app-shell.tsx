@@ -6,7 +6,8 @@ import { IconBarsThree2 } from "@central-icons-react/round-outlined-radius-2-str
 import SidebarNav, {
   type SidebarRecent,
   type SidebarRecentGroup,
-} from "@/components/primitives/SidebarNav";
+} from "@/components/primitives/sidebar-nav";
+import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { useHistory } from "@/modules/history/use-history";
 
 function formatHistoryLabel(
@@ -196,6 +197,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {headerTitle}
               </h1>
             </div>
+
+            <ThemeToggle />
           </header>
 
           <main className="shell-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-12">

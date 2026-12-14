@@ -90,6 +90,7 @@ class SearchSummary(Contract):
     duplicates: NonNegativeInt
     eligible: NonNegativeInt
     reason: StopReason
+    exclusions: dict[Name, NonNegativeInt] = Field(default_factory=dict, max_length=24)
 
 
 class FilteredPage(Page):

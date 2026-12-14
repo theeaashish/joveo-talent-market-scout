@@ -4,7 +4,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { QueryProvider } from "@/providers/query-provider";
-import { AppShell } from "@/components/shell/AppShell";
+import { AppShell } from "@/components/shell/app-shell";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -18,9 +18,19 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={cn("h-full", "antialiased", inter.variable, "font-sans")}
+      suppressHydrationWarning
+      className={cn(
+        "h-dvh overflow-hidden overscroll-none antialiased",
+        inter.variable,
+        "font-sans",
+      )}
     >
-      <body className="min-h-full bg-page text-ink">
+      <body className="h-dvh overflow-hidden overscroll-none bg-page text-ink">
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{if(localStorage.getItem("theme")==="dark"){document.documentElement.classList.add("dark");}}catch(e){}})();`,
+          }}
+        />
         <QueryProvider>
           <Suspense fallback={null}>
             <AppShell>{children}</AppShell>

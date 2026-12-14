@@ -5,6 +5,16 @@ import {
 } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
+import { ResearchActivity } from "../src/components/research/activity";
+import { SearchSummary } from "../src/components/research/search-summary";
+import { runViewSchema } from "../src/modules/research/schemas";
+import { ResearchResults } from "../src/components/research/research-results";
+import { ResearchJobs } from "../src/components/research/research-jobs";
+import { ResearchReport } from "../src/components/research/research-report";
+import {
+  collectTraceableFacts,
+  formatExtractedWorkArrangement,
+} from "../src/components/research/format";
 import { makeQueryClient } from "../src/providers/query-provider";
 import { runQueryOptions } from "../src/modules/research/api";
 import { reportSchema } from "../src/modules/research/report-schema";
@@ -65,6 +75,36 @@ function hooks(requested) {
   );
   return result;
 }
+
+test("completed research renders Markdown and hides expired reports", () => {
+  const render = () =>
+    renderToString(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(ResearchReport, { id }),
+      ),
+    );
+  client.setQueryData(run.queryKey, completed);
+  expect(render()).toContain("Loading report");
+  client.setQueryData(
+    markdown.queryKey,
+    "# Market brief\n\n- **Hiring**\n\n| Skill | Count |\n| --- | --- |\n| SQL | 12 |",
+  );
+  const html = render();
+  expect(html).toContain("<h1");
+  expect(html).toContain("<ul");
+  expect(html).toContain(">Hiring<");
+  expect(html).toContain("<table");
+  expect(html).toContain("SQL");
+
+  client.setQueryData(run.queryKey, {
+    ...completed,
+    expires_at: "2000-01-01T00:00:00Z",
+  });
+  expect(render()).toContain("expired");
+  expect(render()).not.toContain("Market brief");
+});
 
 test("only authoritative completion enables reads, including after a terminal activity", async () => {
   globalThis.fetch = mock();
@@ -375,4 +415,202 @@ test("authorization and missing status errors still block cached reports", async
     await expect(client.fetchQuery(report)).rejects.toMatchObject({ status });
     expect(fetch).toHaveBeenCalledTimes(1);
   }
+});
+
+test("live activity shows the newest backend batch and keeps prior events accessible", () => {
+  const html = renderToString(
+    createElement(ResearchActivity, {
+      run: {
+        ...running,
+        activities: [
+          ...running.activities,
+          {
+            sequence: 9,
+            timestamp: running.updated_at,
+            kind: "batch_finished",
+            payload: { batch: 3, analysed: 12, failed: 1, skipped: 2 },
+          },
+        ],
+      },
+    }),
+  );
+  expect(html).toContain("Batch 3 · 12 analyzed · 1 failed · 2 skipped");
+  expect(html).toContain("Received your answers");
+});
+
+test("results open on the structured report independently of Markdown and evidence shows fact calculations", () => {
+  client.setQueryData(run.queryKey, completed);
+  client.setQueryData(report.queryKey, brief);
+  const render = (component, props = {}) =>
+    renderToString(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(component, { id, report: brief, ...props }),
+      ),
+    );
+  const html = render(ResearchResults);
+  expect(html).toContain(brief.insights[0].text);
+  expect(html).toContain(brief.recommendations.title);
+  expect(html).toContain("Evidence");
+  expect(html).not.toContain("Filter by skill");
+
+  client.setQueryData(evidenceQueryOptions(id).queryKey, {
+    pages: [
+      {
+        items: evidence.items.map((item) => ({ ...item, calculation: null })),
+        next_cursor: "more",
+      },
+    ],
+    pageParams: [undefined],
+  });
+  const jobs = render(ResearchJobs);
+  expect(jobs).toContain("Atlas");
+  expect(jobs).toContain("Filter by skill");
+  expect(jobs).toContain("Load more jobs");
+
+  client.setQueryData(
+    evidenceQueryOptions(id, { fact_id, set: "support" }).queryKey,
+    {
+      pages: [evidence],
+      pageParams: [undefined],
+    },
+  );
+  const filtered = render(ResearchJobs, { fact: fact_id, factSet: "support" });
+  expect(filtered).toContain("distinct mentions");
+  expect(filtered).toContain("Low confidence");
+});
+
+test("no_evidence and missing salary briefs render accurate coverage without fabricated charts", () => {
+  client.setQueryData(run.queryKey, {
+    ...completed,
+    result_kind: "no_evidence",
+  });
+  client.setQueryData(report.queryKey, empty);
+  const noEvidenceHtml = renderToString(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(ResearchReport, { id, report: empty }),
+    ),
+  );
+  expect(noEvidenceHtml).toContain("No matching evidence found");
+  expect(noEvidenceHtml).toContain(empty.next_search);
+  expect(noEvidenceHtml).toContain("Research notes, coverage");
+
+  const noPayBrief = {
+    ...brief,
+    metrics: {
+      ...brief.metrics,
+      d: 0,
+      c: 0,
+      disclosure: "0.0",
+      q1: null,
+      median: null,
+      q3: null,
+      unavailable: { pay: "No disclosed salary data." },
+    },
+  };
+  const noPayHtml = renderToString(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(ResearchReport, { id, report: noPayBrief }),
+    ),
+  );
+  expect(noPayHtml).toContain("Undisclosed");
+  expect(noPayHtml).toContain("zero collected postings included salary data");
+});
+
+test("traceable facts and work arrangement formatting stay faithful to backend data", () => {
+  const facts = collectTraceableFacts(brief);
+  const ids = facts.map((item) => item.id);
+  expect(ids).toContain("volume");
+  expect(ids).toContain("recent");
+  expect(ids).toContain("pay");
+  expect(ids).toContain("disclosure");
+  expect(ids).toContain("employer.1");
+  expect(ids).toContain("skill.postgresql");
+
+  expect(formatExtractedWorkArrangement("remote")).toBe("Remote");
+  expect(formatExtractedWorkArrangement("on_site")).toBe("On-site");
+  expect(formatExtractedWorkArrangement("Flexible")).toBe("Flexible");
+  expect(formatExtractedWorkArrangement("Flexible")).not.toBe("All work modes");
+  expect(formatExtractedWorkArrangement(null)).toBeNull();
+});
+
+test("failed runs explain overlapping exclusions and distinguish skill preferences", () => {
+  const failed = runViewSchema.parse({
+    ...running,
+    status: "failed",
+    resolved_scope: {
+      ...running.resolved_scope,
+      required_skills: ["Python"],
+      preferred_skills: ["AWS"],
+    },
+    activities: [
+      {
+        kind: "search_finished",
+        sequence: 1,
+        timestamp: running.updated_at,
+        payload: {
+          raw: 20,
+          duplicates: 0,
+          eligible: 0,
+          reason: "BUDGET",
+          exclusions: { "skill:Python": 18, location: 5 },
+        },
+      },
+    ],
+  });
+  const html = renderToString(createElement(SearchSummary, { run: failed }));
+  expect(html).toContain("Search limit reached");
+  expect(html).toContain("No confirmed match for Python");
+  expect(html).toContain("AWS");
+  expect(html).toContain("Location");
+  expect(html).toContain("18");
+});
+
+test("ranked jobs have a separate cache and request order", async () => {
+  client.setQueryData(run.queryKey, completed);
+  globalThis.fetch = mock(async () =>
+    Response.json({ items: [], next_cursor: null }),
+  );
+  const ranked = evidenceQueryOptions(id, { order: "relevance" });
+  await client.fetchInfiniteQuery(ranked);
+  expect(fetch.mock.calls[0][0]).toContain("order=relevance");
+  expect(
+    client.getQueryData(evidenceQueryOptions(id).queryKey),
+  ).toBeUndefined();
+});
+
+test("results wait for the JSON report instead of defaulting to Markdown while loading", () => {
+  client.setQueryData(run.queryKey, completed);
+  const fetchMock = mock(async () => Response.json(brief));
+  globalThis.fetch = fetchMock;
+
+  const loadingHtml = renderToString(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(ResearchResults, { id }),
+    ),
+  );
+  expect(loadingHtml).toContain("Loading report");
+  expect(
+    fetchMock.mock.calls.some(([url]) =>
+      String(url).includes("format=markdown"),
+    ),
+  ).toBe(false);
+
+  client.setQueryData(report.queryKey, brief);
+  const readyHtml = renderToString(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(ResearchResults, { id }),
+    ),
+  );
+  expect(readyHtml).toContain(brief.insights[0].text);
+  expect(readyHtml).toMatch(/aria-pressed="true"[^>]*>Brief<\/button>/);
 });

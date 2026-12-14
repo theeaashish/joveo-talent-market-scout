@@ -65,6 +65,7 @@ const plan = z.strictObject({
   seniority: scopeSchema.shape.seniority,
   work_mode: scopeSchema.shape.work_mode,
   required_skills: scopeSchema.shape.required_skills,
+  preferred_skills: scopeSchema.shape.preferred_skills,
   currency_decision: scopeSchema.shape.currency_decision,
   as_of: timestamp,
   windows_days: z.tuple([z.literal(30), z.literal(45), z.literal(60)]),

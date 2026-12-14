@@ -19,6 +19,7 @@ import {
   synchronizeRun,
   createResearch,
 } from "../src/modules/research/api";
+import PreferencesPage from "../src/app/preferences/page";
 import { id, queued, paused, resumed, running } from "./research-fixtures";
 
 const client = makeQueryClient();
@@ -390,4 +391,28 @@ test("late history responses and suspended timers never expose expired summaries
   expect(client.getQueryData(history.queryKey).pages).toEqual([page(soon)]);
   jest.setSystemTime(now + 501);
   expect(capture(useHistory).data.pages).toEqual([page()]);
+});
+
+test("preferences page renders saved currency and unset states honestly", () => {
+  client.setQueryData(preferences.queryKey, { currency: "INR" });
+  const savedHtml = renderToString(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(PreferencesPage),
+    ),
+  );
+  expect(savedHtml).toContain("Saved: INR");
+  expect(savedHtml).toContain("Save currency");
+  expect(savedHtml).toContain("Reset preference");
+
+  client.setQueryData(preferences.queryKey, { currency: null });
+  const unsetHtml = renderToString(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(PreferencesPage),
+    ),
+  );
+  expect(unsetHtml).toContain("Unset (market native)");
 });

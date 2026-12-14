@@ -76,6 +76,7 @@ export const scopeSchema = z.strictObject({
   seniority: level.nullable(),
   work_mode: mode,
   required_skills: skills,
+  preferred_skills: skills.optional(),
   currency_decision: z.strictObject({
     requested: currency.nullable(),
     native: currency.nullable(),
@@ -225,6 +226,7 @@ export const activitySchema = z.discriminatedUnion("kind", [
   entry(["page_filtered"], { ...page, ...counts }),
   entry(["search_finished"], {
     ...counts,
+    exclusions: z.record(z.string(), count).optional(),
     reason: stopReason,
   }),
   entry(["analysis_started"], { batches: positive, postings: positive }),

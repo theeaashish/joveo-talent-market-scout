@@ -173,14 +173,14 @@ def evaluate(row: Listing, plan: SearchPlan, days: int) -> tuple[list[str], dict
 
     spans = {}
 
-    for skill in plan.required_skills:
+    for skill in [*plan.required_skills, *plan.preferred_skills]:
         match = positive_match(text, key(skill))
         if match:
             # Each normalized token maps back to a span in the cleaned provider text.
             start = text.count(" ", 0, match.start())
             end = start + match.group().count(" ")
             spans[skill] = source[tokens[start].start() : tokens[end].end()]
-        else:
+        elif skill in plan.required_skills:
             reasons.append(f"skill:{skill}")
 
     if row.created is None:

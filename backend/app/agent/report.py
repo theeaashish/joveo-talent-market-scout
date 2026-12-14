@@ -58,6 +58,11 @@ def notes(state: SearchState, usage: list[Call], warnings: list[str], fallback: 
     if plan.required_skills:
         limitations.append("Required skills are filters. Their frequency reflects selection.")
 
+    if plan.preferred_skills:
+        limitations.append(
+            "Preferred skills affect job ranking only. They do not exclude listings."
+        )
+
     if facts := state.get("facts"):
         factors = Counter(p.factor for p in facts.pay.values() if p.factor and p.factor != 1)
         for factor, label in [

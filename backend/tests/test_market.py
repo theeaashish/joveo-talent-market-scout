@@ -210,6 +210,10 @@ async def test_native_schemas_and_tie_order(monkeypatch):
 
         if "ads" in data:
             assert config.max_output_tokens == 8192
+            assert "as_of" not in data
+            for ad in data["ads"]:
+                assert not {"created", "bounds", "predicted", "currency", "period"} & ad.keys()
+            assert "maxItems" not in config.response_json_schema["properties"]["rows"]
             payload = await extract_ads([("human", prompt)], "fixture")
         else:
             assert "snippet" not in prompt and "p0001" not in prompt
@@ -435,3 +439,68 @@ async def test_clarification_to_report_and_escaping():
     assert pause.questions[0].text in text and "Austin, Texas, US" in text
     assert "[click](" not in text and "<img>" not in text
     assert len(state["usage"]) == 4
+
+
+def test_batch_size_is_enforced_locally_only():
+    """The nested Gemini grammar must not expand twenty copies of the posting schema."""
+    from pydantic import ValidationError
+
+    from app.agent.schemas.analysis import BatchExtraction
+    from app.providers.llm.gemini import response_schema
+
+    wire = response_schema(BatchExtraction)
+    assert isinstance(wire, dict)
+    assert "maxItems" not in wire["properties"]["rows"]
+    assert wire["properties"]["rows"]["type"] == "array"
+    assert "items" in wire["properties"]["rows"]
+    assert BatchExtraction.model_json_schema()["properties"]["rows"]["maxItems"] == 20
+    row = dict(
+        evidence_id="p0001",
+        employer=None,
+        recency=None,
+        pay=None,
+        period=None,
+        currency=None,
+        work_mode=None,
+        skills=[],
+    )
+    with pytest.raises(ValidationError):
+        BatchExtraction.model_validate({"rows": [row] * 21})
+
+
+async def test_schema_rejection_stops_analysis_without_spending_more_calls():
+    """Rejecting a shared response schema is permanent for this run, unlike a quota wait."""
+    from unittest.mock import AsyncMock
+
+    from google.genai.errors import ClientError
+    from structlog.testing import capture_logs
+
+    from app.providers.llm.gemini import SchemaRejected, provider_failure
+
+    cause = ClientError(
+        400,
+        {
+            "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "The specified schema has too many states. PRIVATE",
+            }
+        },
+    )
+    error = RuntimeError("wrapped")
+    error.__cause__ = cause
+    with capture_logs() as logs:
+        failure = provider_failure(error)
+    assert isinstance(failure, SchemaRejected)
+    assert logs[0]["reason"] == "schema_complexity"
+    assert "PRIVATE" not in str(logs)
+
+    generate = AsyncMock(side_effect=failure)
+    state = await run(FIVE, batch_size=2, analyse=generate)
+    generate.assert_awaited_once()
+    assert state["problem"].code == "ANALYSIS_FAILED"
+    assert "response format" in state["problem"].message
+    assert "BUDGET_EXHAUSTED" not in state["warnings"]
+    assert state["outcomes"]["b001"].failed == ["p0001", "p0002"]
+    assert state["outcomes"]["b002"].skipped == ["p0003", "p0004"]
+    assert state["outcomes"]["b003"].skipped == ["p0005"]

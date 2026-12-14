@@ -16,7 +16,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.agent.activity import emit
 from app.agent.schemas.intake import Contract
-from app.providers.llm.gemini import FALLBACK, PRIMARY, QuotaExceeded, Unavailable, usage_metadata
+from app.providers.llm.gemini import (
+    FALLBACK,
+    PRIMARY,
+    QuotaExceeded,
+    SchemaRejected,
+    Unavailable,
+    usage_metadata,
+)
 
 
 class ModelLimits(BaseSettings):
@@ -152,6 +159,7 @@ class Budget:
         """Initialize a run-scoped budget tracker backed by the shared provider limiter."""
         self.limiter = limiter
         self.calls = calls.copy()
+        self.schema_rejected = False
         self.deadline = deadline
         self.now = now
         self.fallback_verified = fallback_verified
@@ -211,6 +219,8 @@ class Budget:
                 outcome = "invalid_output"
             except (Unavailable, TimeoutError) as exc:
                 delay = exc.delay if isinstance(exc, Unavailable) else 1
+                if isinstance(exc, SchemaRejected):
+                    self.schema_rejected = True
                 if isinstance(exc, QuotaExceeded):
                     if delay is None:
                         self.limiter.used = limits.rpd

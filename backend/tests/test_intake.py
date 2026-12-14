@@ -285,3 +285,22 @@ async def test_safety_denial_is_terminal(monkeypatch):
 
     assert result["route"] == "stop"
     generate.assert_awaited_once()
+
+
+async def test_region_without_locality_and_generic_jobs_triggers_clarification():
+    """Verify broad region-only prompts like 'jobs in texas' pause for HITL clarification."""
+    request = HiringRequest(request_text="research about the jobs in texas")
+    result = await run(
+        request,
+        output(
+            role="jobs",
+            location="texas",
+            locality=None,
+            country="US",
+            geography="region",
+            ambiguous_role=False,
+        ),
+    )
+    assert result["route"] == "clarify"
+    assert [q.field for q in result["questions"]] == ["role", "location"]
+    assert "texas" in result["questions"][1].text.lower()
