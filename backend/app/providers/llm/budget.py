@@ -11,6 +11,7 @@ from time import monotonic
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+import structlog
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,6 +25,8 @@ from app.providers.llm.gemini import (
     Unavailable,
     usage_metadata,
 )
+
+logger = structlog.get_logger(__name__)
 
 
 class ModelLimits(BaseSettings):
@@ -204,6 +207,7 @@ class Budget:
             if index:
                 await emit("model_retry", call=call)
 
+            logger.info("model_started", stage=stage, call=call, model=model)
             metadata: dict[str, int] = {}
             token = usage_metadata.set(metadata)
             delay = None
@@ -247,6 +251,7 @@ class Budget:
                 )
             )
 
+            logger.info("model_finished", stage=stage, call=call, outcome=outcome)
             if outcome == "valid":
                 return result
 

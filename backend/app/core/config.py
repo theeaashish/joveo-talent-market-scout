@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     APP_ENV: Literal["local", "staging", "prod"] = "local"
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
+    LOG_FILE: str | None = None
     DATABASE_URL: str = Field(repr=False)
     TEST_DATABASE_URL: str | None = Field(default=None, repr=False)
     PAUSE_TTL_HOURS: int = Field(default=24, gt=0)

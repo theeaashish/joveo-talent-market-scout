@@ -10,3 +10,6 @@ __pycache__/
 htmlcov/
 coverage.xml
 dist/
+logs/
+*.log
+*.log.[1-3]

@@ -12,7 +12,7 @@ WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
-RUN groupadd --system app && useradd --system --gid app app
+RUN groupadd --system app && useradd --system --gid app app && mkdir logs && chown app:app logs
 COPY --from=builder /app/.venv .venv
 COPY app/ app/
 COPY alembic/ alembic/

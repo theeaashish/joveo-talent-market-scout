@@ -9,6 +9,7 @@ from psycopg import Error as CheckpointError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from structlog.contextvars import bound_contextvars
 
 from app.agent.activity import observing
 from app.agent.graph import ResearchGraph, StageObserver, pending_clarification, resume, start
@@ -213,10 +214,23 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
                     update(ResearchRun).where(*active_action(work)).values(activities=updated)
                 )
 
+        if kind in {"fetch_started", "fetch_retry", "fetch_failed", "page_filtered"}:
+            counts = {
+                k: payload[k]
+                for k in ("page", "days", "raw", "duplicates", "eligible")
+                if k in payload
+            }
+            logger.info(kind, **counts)
+
     report = None
 
     try:
-        with observing(record):
+        with bound_contextvars(run_id=str(work.id)), observing(record):
+            logger.info(
+                "research_started"
+                if work.action and work.action["kind"] == "start"
+                else "research_resumed"
+            )
             snapshot = await invoke(graph, work, observe)
         values, report = projection(snapshot, hours)
         values["warnings"] = list(dict.fromkeys([*work.warnings, *values["warnings"]]))
@@ -264,4 +278,19 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
             report.run_id = run_id
             db.add(report)
 
-    logger.info("research_projected", run_id=str(work.id), status=values["status"])
+    if pause:
+        logger.info(
+            "clarification_requested",
+            run_id=str(work.id),
+            turn=pause["ordinal"],
+            questions=len(pause["payload"]["questions"]),
+        )
+    elif report:
+        logger.info("research_completed", run_id=str(work.id), result_kind=report.kind)
+    else:
+        logger.info(
+            "research_projected",
+            run_id=str(work.id),
+            status=values["status"],
+            code=values["problem"]["code"],
+        )
