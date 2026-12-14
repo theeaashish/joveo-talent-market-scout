@@ -3,12 +3,16 @@
 import re
 from collections import Counter
 
+import structlog
+
 from app.agent.prompts.analysis import messages, model_row
 from app.agent.relevance import key, positive_match
 from app.agent.schemas.analysis import BatchExtraction, BatchOutcome, BatchRef, PostingExtraction
 from app.agent.schemas.search import Posting, SearchPlan
 from app.providers.llm.budget import Budget
 from app.providers.llm.gemini import Generation
+
+logger = structlog.get_logger(__name__)
 
 SKILL_NAMES = {
     "postgres": "PostgreSQL",
@@ -145,6 +149,22 @@ async def analyse_batch(
 
     if complete is None:
         warnings.append("BUDGET_EXHAUSTED" if budget.exhausted else "INVALID_OR_FAILED_BATCH")
+        logger.warning(
+            "Analysis batch incomplete",
+            batch_id=ref.batch_id,
+            total=len(ref.ids),
+            analysed=len(rows),
+            gap=len(gap),
+            attempts=attempts,
+            budget_exhausted=budget.exhausted,
+        )
+    else:
+        logger.debug(
+            "Analysis batch succeeded",
+            batch_id=ref.batch_id,
+            analysed=len(rows),
+            attempts=attempts,
+        )
 
     return BatchOutcome(
         batch_id=ref.batch_id,

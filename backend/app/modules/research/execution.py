@@ -1,6 +1,7 @@
 """Translate one committed action into a graph invocation and an atomic projection."""
 
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from typing import cast
 
 import structlog
@@ -57,8 +58,10 @@ async def recover(db: AsyncSession, hours: int) -> None:
         "EXECUTION_INTERRUPTED", "Execution stopped. External calls may have occurred."
     )
 
-    stranded = await db.scalars(
-        select(ResearchRun).where(ResearchRun.status == "running").with_for_update()
+    stranded = list(
+        await db.scalars(
+            select(ResearchRun).where(ResearchRun.status == "running").with_for_update()
+        )
     )
 
     for run in stranded:
@@ -69,6 +72,17 @@ async def recover(db: AsyncSession, hours: int) -> None:
                 **terminal(hours, problem),
                 activities=append(run.activities, "failed", code=problem["code"]),
             )
+        )
+        logger.warning(
+            "Marked stranded research run as interrupted",
+            run_id=str(run.id),
+            code=problem["code"],
+        )
+
+    if stranded:
+        logger.warning(
+            "Startup recovery completed for stranded runs",
+            recovered_count=len(stranded),
         )
 
 
@@ -195,7 +209,7 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
         async with sessions.begin() as db:
             await db.execute(update(ResearchRun).where(*active_action(work)).values(**changes))
 
-        logger.info("research_stage", run_id=str(work.id), stage=stage)
+        logger.info("Research stage updated", stage=stage)
 
     locked_history = select(ResearchRun.activities).where(*active_action(work)).with_for_update()
 
@@ -214,41 +228,77 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
                     update(ResearchRun).where(*active_action(work)).values(activities=updated)
                 )
 
-        if kind in {"fetch_started", "fetch_retry", "fetch_failed", "page_filtered"}:
-            counts = {
-                k: payload[k]
-                for k in ("page", "days", "raw", "duplicates", "eligible")
-                if k in payload
-            }
-            logger.info(kind, **counts)
+        if kind == "fetch_started":
+            logger.info(
+                "Job search fetch started", page=payload.get("page"), days=payload.get("days")
+            )
+        elif kind == "fetch_retry":
+            logger.warning(
+                "Retrying job search fetch", page=payload.get("page"), days=payload.get("days")
+            )
+        elif kind == "fetch_failed":
+            logger.error(
+                "Job search fetch failed", page=payload.get("page"), days=payload.get("days")
+            )
+        elif kind == "page_filtered":
+            logger.info(
+                "Job search page filtered",
+                page=payload.get("page"),
+                days=payload.get("days"),
+                raw=payload.get("raw"),
+                duplicates=payload.get("duplicates"),
+                eligible=payload.get("eligible"),
+            )
 
     report = None
+    started_at = perf_counter()
+    action_kind = work.action["kind"] if work.action else None
 
     try:
         with bound_contextvars(run_id=str(work.id)), observing(record):
             logger.info(
-                "research_started"
-                if work.action and work.action["kind"] == "start"
-                else "research_resumed"
+                "Research run started" if action_kind == "start" else "Research run resumed",
+                action_kind=action_kind,
             )
             snapshot = await invoke(graph, work, observe)
         values, report = projection(snapshot, hours)
         values["warnings"] = list(dict.fromkeys([*work.warnings, *values["warnings"]]))
-    except (CheckpointError, SQLAlchemyError):
+    except (CheckpointError, SQLAlchemyError) as exc:
         # Never turn unavailable persistence into a missing checkpoint or retry an uncertain write.
+        logger.error(
+            "Persistence error during research execution",
+            run_id=str(work.id),
+            error_type=type(exc).__name__,
+            duration_ms=round((perf_counter() - started_at) * 1000, 2),
+        )
         raise
     except RecoveryRequired:
+        logger.error(
+            "Research checkpoint recovery required",
+            run_id=str(work.id),
+            duration_ms=round((perf_counter() - started_at) * 1000, 2),
+        )
         values = terminal(
             hours, failure("RECOVERY_REQUIRED", "Saved clarification is unavailable.")
         )
     except Exception as exc:
-        logger.error("research_failed", run_id=str(work.id), error_type=type(exc).__name__)
+        logger.error(
+            "Research execution failed",
+            run_id=str(work.id),
+            error_type=type(exc).__name__,
+            duration_ms=round((perf_counter() - started_at) * 1000, 2),
+        )
         values = terminal(hours, failure("EXECUTION_FAILED", "Research could not finish."))
+
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
 
     async with sessions.begin() as db:
         history = await db.scalar(locked_history)
 
         if history is None:
+            logger.warning(
+                "Skipped projection because run action is no longer active", run_id=str(work.id)
+            )
             return
 
         if pause := values.get("pause"):
@@ -272,6 +322,7 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
         )
 
         if run_id is None:
+            logger.warning("Skipped report publication for stale action", run_id=str(work.id))
             return
 
         if report:
@@ -280,17 +331,25 @@ async def execute(sessions: Sessions, graph: ResearchGraph, work: ResearchRun, h
 
     if pause:
         logger.info(
-            "clarification_requested",
+            "Clarification requested",
             run_id=str(work.id),
             turn=pause["ordinal"],
             questions=len(pause["payload"]["questions"]),
+            duration_ms=duration_ms,
         )
     elif report:
-        logger.info("research_completed", run_id=str(work.id), result_kind=report.kind)
-    else:
         logger.info(
-            "research_projected",
+            "Research run completed",
+            run_id=str(work.id),
+            result_kind=report.kind,
+            duration_ms=duration_ms,
+            success=True,
+        )
+    else:
+        logger.error(
+            "Research run failed",
             run_id=str(work.id),
             status=values["status"],
             code=values["problem"]["code"],
+            duration_ms=duration_ms,
         )

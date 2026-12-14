@@ -1,5 +1,7 @@
 """Serial orchestration. All external calls end before deterministic finalization."""
 
+import structlog
+
 from app.agent import report
 from app.agent.activity import emit
 from app.agent.analysis import analyse_batch, merge_rows
@@ -11,6 +13,8 @@ from app.agent.schemas.intake import RunProblem
 from app.agent.state import SearchState
 from app.providers.llm.budget import Budget, Limiter, estimate
 from app.providers.llm.gemini import Generation
+
+logger = structlog.get_logger(__name__)
 
 
 def invalid():
@@ -35,9 +39,15 @@ def partition(state: SearchState, limiter: Limiter, size: int) -> dict:
             min(limiter.limits.input_limit, limiter.limits.tpm),
             size,
         )
+        logger.info(
+            "Partitioned postings for analysis",
+            batch_count=len(batches),
+            posting_count=len(state["eligible_ids"]),
+        )
 
         return {"batches": batches}
-    except ValueError:
+    except ValueError as exc:
+        logger.error("Failed to partition postings for analysis", error_type=type(exc).__name__)
         return invalid()
 
 
@@ -71,6 +81,14 @@ async def analyse(state: SearchState, generate: Generation, budget: Budget) -> d
     warnings = state["warnings"].copy()
     if budget.schema_rejected:
         warnings.append("ANALYSIS_SCHEMA_REJECTED")
+    logger.info(
+        "Batch analysis completed",
+        batch_count=len(outcomes),
+        analysed=sum(len(o.rows) for o in outcomes.values()),
+        failed=sum(len(o.failed) for o in outcomes.values()),
+        skipped=sum(len(o.skipped) for o in outcomes.values()),
+        schema_rejected=budget.schema_rejected,
+    )
     return dict(outcomes=outcomes, usage=budget.calls, warnings=warnings)
 
 
@@ -98,6 +116,7 @@ async def merge(state: SearchState) -> dict:
         rows = merge_rows(ids, state["batches"], outcomes)
 
         if not rows and "ANALYSIS_SCHEMA_REJECTED" in warnings:
+            logger.error("Analysis failed: schema rejected by Gemini")
             return dict(
                 warnings=warnings,
                 route="stop",
@@ -109,13 +128,13 @@ async def merge(state: SearchState) -> dict:
             )
 
         if not rows:
+            code = "BUDGET_EXHAUSTED" if "BUDGET_EXHAUSTED" in warnings else "ANALYSIS_FAILED"
+            logger.error("Analysis produced no usable rows", code=code)
             return dict(
                 warnings=warnings,
                 route="stop",
                 problem=RunProblem(
-                    code="BUDGET_EXHAUSTED"
-                    if "BUDGET_EXHAUSTED" in warnings
-                    else "ANALYSIS_FAILED",
+                    code=code,
                     message="No postings could be analysed.",
                     recovery="Check model availability and quota before a new search.",
                 ),
@@ -127,9 +146,16 @@ async def merge(state: SearchState) -> dict:
         posts = {eid: state["candidates"][eid] for eid in ids}
         await emit("statistics_started")
         facts = calculate(state["plan"], posts, rows, warnings)
+        logger.info(
+            "Merged analysis rows and calculated statistics",
+            analysed_rows=len(rows),
+            eligible=len(ids),
+            warning_count=len(warnings),
+        )
 
         return dict(facts=facts, warnings=warnings)
-    except ValueError:
+    except ValueError as exc:
+        logger.error("Failed to merge analysis results", error_type=type(exc).__name__)
         return invalid()
 
 
@@ -153,10 +179,20 @@ async def compose(state: SearchState, generate: Generation | None, budget: Budge
 
         if budget.exhausted:
             warnings.append("DRAFT_BUDGET_EXHAUSTED")
+        logger.warning(
+            "Using deterministic report composition fallback",
+            budget_exhausted=budget.exhausted,
+        )
 
     try:
         notes = report.notes(state, budget.calls, warnings, not choice)
         result = report.brief(state, facts, choice or editorial.default(facts), notes)
+        logger.info(
+            "Market brief generated",
+            deterministic=not choice,
+            warning_count=len(warnings),
+            success=bool(choice),
+        )
 
         return dict(
             route="brief",
@@ -165,7 +201,8 @@ async def compose(state: SearchState, generate: Generation | None, budget: Budge
             usage=budget.calls,
             warnings=warnings,
         )
-    except ValueError:
+    except ValueError as exc:
+        logger.error("Failed to compose market brief", error_type=type(exc).__name__)
         return invalid()
 
 
@@ -175,7 +212,9 @@ async def no_evidence(state: SearchState) -> dict:
 
     try:
         result = report.empty(state)
+        logger.info("No-evidence report generated", success=True)
 
         return dict(result=result, markdown=report.markdown(result))
-    except ValueError:
+    except ValueError as exc:
+        logger.error("Failed to generate no-evidence report", error_type=type(exc).__name__)
         return invalid()

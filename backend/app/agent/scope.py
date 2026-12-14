@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
 import pycountry
+import structlog
 
 from app.agent.questions import QUESTIONS, WORK_MODES, is_vague
 from app.agent.relevance import key as normalize
@@ -15,6 +16,8 @@ from app.agent.schemas.intake import (
     Source,
 )
 from app.agent.state import AgentState
+
+logger = structlog.get_logger(__name__)
 
 
 def initial_fields(
@@ -310,4 +313,12 @@ def resolve(
         overrides=overrides,
     )
 
-    return scope, [issues[key] for key in QUESTIONS if key in issues]
+    ordered_issues = [issues[key] for key in QUESTIONS if key in issues]
+    logger.debug(
+        "Scope resolution completed",
+        has_previous=previous is not None,
+        country=country,
+        geography=data.geography,
+        issue_fields=[issue.field for issue in ordered_issues],
+    )
+    return scope, ordered_issues

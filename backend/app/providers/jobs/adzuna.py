@@ -8,8 +8,10 @@ import unicodedata
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
+from time import perf_counter
 
 import httpx
+import structlog
 from pydantic import SecretStr
 
 from app.agent.schemas.search import Listing, ToolSelection
@@ -19,6 +21,7 @@ BODY_LIMIT = 2 * 1024 * 1024
 LINK = re.compile(r"https://(?:www\.)?adzuna\.(?:com|co\.uk|in|co\.in)/jobs/land/ad/\d{1,32}")
 # Adzuna normalizes salary_min/salary_max to annual local-currency values per country endpoint.
 MARKET_CURRENCIES = {"IN": "INR", "US": "USD"}
+logger = structlog.get_logger(__name__)
 
 
 def _safe_log(record: logging.LogRecord) -> bool:
@@ -27,7 +30,10 @@ def _safe_log(record: logging.LogRecord) -> bool:
     return "api.adzuna.com" not in record.getMessage()
 
 
-logging.getLogger("httpx").addFilter(_safe_log)
+for _client_logger_name in ("httpx", "httpx2"):
+    _client_logger = logging.getLogger(_client_logger_name)
+    if _safe_log not in _client_logger.filters:
+        _client_logger.addFilter(_safe_log)
 
 
 def clean(value: object, limit: int = 200) -> str:
@@ -175,6 +181,15 @@ class Adzuna:
             params["where"] = selection.where
 
         body = bytearray()
+        started_at = perf_counter()
+        logger.debug(
+            "Adzuna page request started",
+            country=selection.country,
+            page=page,
+            size=size,
+            allowance=allowance,
+            has_where=bool(selection.where),
+        )
 
         try:
             async with self.client.stream(
@@ -193,19 +208,73 @@ class Adzuna:
                     body.extend(chunk)
 
             payload = json.loads(body, parse_float=Decimal)
+        except JobsError as exc:
+            duration_ms = round((perf_counter() - started_at) * 1000, 2)
+            if exc.transient:
+                logger.warning(
+                    "Adzuna page request failed transiently",
+                    country=selection.country,
+                    page=page,
+                    error_code=exc.code,
+                    retry_after=exc.retry_after,
+                    duration_ms=duration_ms,
+                )
+            else:
+                logger.error(
+                    "Adzuna page request failed",
+                    country=selection.country,
+                    page=page,
+                    error_code=exc.code,
+                    duration_ms=duration_ms,
+                )
+            raise
         except httpx.TimeoutException:
+            logger.warning(
+                "Adzuna page request timed out",
+                country=selection.country,
+                page=page,
+                duration_ms=round((perf_counter() - started_at) * 1000, 2),
+            )
             raise JobsError("timeout", transient=True) from None
         except httpx.TransportError:
+            logger.warning(
+                "Adzuna page request transport error",
+                country=selection.country,
+                page=page,
+                duration_ms=round((perf_counter() - started_at) * 1000, 2),
+            )
             raise JobsError("network", transient=True) from None
         except (ValueError, RecursionError, InvalidOperation, httpx.HTTPError):
+            logger.error(
+                "Adzuna page response contract error",
+                country=selection.country,
+                page=page,
+                duration_ms=round((perf_counter() - started_at) * 1000, 2),
+            )
             raise JobsError("contract") from None
 
         if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+            logger.error(
+                "Adzuna page response missing results list",
+                country=selection.country,
+                page=page,
+                duration_ms=round((perf_counter() - started_at) * 1000, 2),
+            )
             raise JobsError("contract")
 
         rows = payload["results"]
+        parsed = [parse_listing(row, country=selection.country) for row in rows[:allowance]]
+        logger.info(
+            "Adzuna page request succeeded",
+            country=selection.country,
+            page=page,
+            raw_count=len(rows),
+            parsed_count=len(parsed),
+            duration_ms=round((perf_counter() - started_at) * 1000, 2),
+            success=True,
+        )
 
         return JobsPage(
             raw=len(rows),
-            rows=[parse_listing(row, country=selection.country) for row in rows[:allowance]],
+            rows=parsed,
         )

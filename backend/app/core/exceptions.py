@@ -137,6 +137,14 @@ class ErrorEnvelopeCORSMiddleware(CORSMiddleware):
 
 async def _app_error(request: Request, exc: AppError) -> JSONResponse:
     """Render an AppError instance as a structured JSON error response."""
+    if exc.status_code >= 500:
+        logger.error(
+            "Application error response",
+            code=exc.code,
+            status_code=exc.status_code,
+            path=request.scope["path"],
+        )
+
     return _error_response(
         request,
         status_code=exc.status_code,
@@ -205,7 +213,9 @@ def register_exception_handlers(app: FastAPI) -> None:
         # Uvicorn logs a failure propagated after the response has already started.
         if not getattr(request.state, "_response_started", False):
             logger.exception(
-                "unhandled_exception", method=request.method, path=request.scope["path"]
+                "Unhandled HTTP request exception",
+                method=request.method,
+                path=request.scope["path"],
             )
 
         return _error_response(
@@ -217,6 +227,12 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     async def unavailable(request: Request, exc: Exception) -> JSONResponse:
         """Return a 503 DATABASE_UNAVAILABLE envelope for transient database errors."""
+        logger.error(
+            "Database unavailable during HTTP request",
+            method=request.method,
+            path=request.scope["path"],
+            error_type=type(exc).__name__,
+        )
         return _error_response(
             request,
             status_code=503,

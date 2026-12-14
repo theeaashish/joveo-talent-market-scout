@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal, Self
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,6 +23,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
     LOG_FILE: str | None = None
+    LOG_TIMEZONE: str = "Asia/Kolkata"
     DATABASE_URL: str = Field(repr=False)
     TEST_DATABASE_URL: str | None = Field(default=None, repr=False)
     PAUSE_TTL_HOURS: int = Field(default=24, gt=0)
@@ -57,6 +59,17 @@ class Settings(BaseSettings):
             raise ValueError("Use distinct random ASCII bearer tokens of at least 16 characters")
 
         return tokens
+
+    @field_validator("LOG_TIMEZONE")
+    @classmethod
+    def validate_log_timezone(cls, value: str) -> str:
+        """Ensure LOG_TIMEZONE is a valid IANA timezone identifier."""
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+            raise ValueError(f"Invalid IANA timezone for LOG_TIMEZONE: {value!r}") from exc
+
+        return value
 
     @field_validator("DATABASE_URL", "TEST_DATABASE_URL")
     @classmethod

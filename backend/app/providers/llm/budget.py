@@ -103,6 +103,12 @@ class Limiter:
     ) -> Reservation | None:
         """Wait for and reserve quota capacity before deadline, or return None if impossible."""
         if not 0 < tokens <= min(self.limits.input_limit, self.limits.tpm):
+            logger.warning(
+                "Gemini request exceeds token reservation limit",
+                tokens=tokens,
+                input_limit=self.limits.input_limit,
+                tpm=self.limits.tpm,
+            )
             return None
 
         while True:
@@ -113,6 +119,12 @@ class Limiter:
                     self.day, self.used = self.provider_day(), 0
 
                 if self.used >= self.limits.rpd or now >= deadline:
+                    logger.warning(
+                        "Gemini limiter rejected reservation",
+                        used_rpd=self.used,
+                        rpd_limit=self.limits.rpd,
+                        deadline_exceeded=now >= deadline,
+                    )
                     return None
 
                 while self.minute and self.minute[0].time + 60 <= now:
@@ -127,6 +139,10 @@ class Limiter:
                     ready = max(ready, self.minute[0].time + 60)
 
                 if ready >= deadline:
+                    logger.warning(
+                        "Gemini quota wait would exceed deadline",
+                        wait_seconds=round(max(0.0, ready - now), 2),
+                    )
                     return None
 
                 if now >= ready:
@@ -136,6 +152,12 @@ class Limiter:
 
                     return entry
 
+            wait_seconds = max(0.0, ready - now)
+            logger.debug(
+                "Waiting for Gemini rate-limit window",
+                call=call,
+                wait_seconds=round(wait_seconds, 2),
+            )
             if call is not None:
                 await emit("quota_wait", call=call, seconds=ready - now)
 
@@ -179,6 +201,7 @@ class Budget:
         # A new Budget is constructed for each graph node, including composition.
         if self.calls and self.calls[-1].quota_exhausted:
             self.exhausted = True
+            logger.warning("Skipping Gemini call: run quota already exhausted", stage=stage)
             return None
         result = None
         self.exhausted = False
@@ -193,6 +216,12 @@ class Budget:
                 > limits.run_tokens
             ):
                 self.exhausted = True
+                logger.warning(
+                    "Gemini run budget exhausted",
+                    stage=stage,
+                    calls=len(self.calls),
+                    generations_limit=limits.generations,
+                )
                 return None
 
             started = self.limiter.clock()
@@ -202,12 +231,20 @@ class Budget:
 
             if entry is None:
                 self.exhausted = True
+                logger.warning("Gemini quota reservation unavailable", stage=stage, call=call)
                 return None
 
             if index:
                 await emit("model_retry", call=call)
 
-            logger.info("model_started", stage=stage, call=call, model=model)
+            logger.info(
+                "Gemini generation started",
+                stage=stage,
+                call=call,
+                model=model,
+                reserved_tokens=tokens,
+                repair=correction,
+            )
             metadata: dict[str, int] = {}
             token = usage_metadata.set(metadata)
             delay = None
@@ -239,6 +276,7 @@ class Budget:
             if metadata.get("input_tokens"):
                 entry.tokens = metadata["input_tokens"]
 
+            elapsed_seconds = self.limiter.clock() - started
             self.calls.append(
                 Call(
                     stage=stage,
@@ -246,14 +284,44 @@ class Budget:
                     outcome=outcome,
                     reserved=tokens,
                     quota_exhausted=self.exhausted,
-                    seconds=self.limiter.clock() - started,
+                    seconds=elapsed_seconds,
                     **metadata,
                 )
             )
 
-            logger.info("model_finished", stage=stage, call=call, outcome=outcome)
+            duration_ms = round(elapsed_seconds * 1000, 2)
             if outcome == "valid":
+                logger.info(
+                    "Gemini generation succeeded",
+                    stage=stage,
+                    call=call,
+                    model=model,
+                    outcome=outcome,
+                    duration_ms=duration_ms,
+                    **metadata,
+                    success=True,
+                )
                 return result
+
+            if outcome == "unavailable":
+                logger.error(
+                    "Gemini generation unavailable",
+                    stage=stage,
+                    call=call,
+                    model=model,
+                    outcome=outcome,
+                    duration_ms=duration_ms,
+                )
+            else:
+                logger.warning(
+                    "Gemini generation attempt failed",
+                    stage=stage,
+                    call=call,
+                    model=model,
+                    outcome=outcome,
+                    delay_seconds=delay,
+                    duration_ms=duration_ms,
+                )
 
             await emit("model_attempt_failed", call=call, reason=outcome)
 
@@ -264,5 +332,12 @@ class Budget:
                 correction = True
                 if self.fallback_verified:
                     model = FALLBACK
+                    logger.warning(
+                        "Falling back to secondary Gemini model",
+                        stage=stage,
+                        call=call,
+                        primary=PRIMARY,
+                        fallback=FALLBACK,
+                    )
 
         return None

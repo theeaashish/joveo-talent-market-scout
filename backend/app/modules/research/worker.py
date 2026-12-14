@@ -67,6 +67,8 @@ async def consume(
             continue
 
         await check_lock(connection)
+        action_kind = work.action.get("kind") if isinstance(work.action, dict) else None
+        logger.info("Research run claimed from queue", run_id=str(work.id), action_kind=action_kind)
         await execute(sessions, graph, work, hours)
         await cleanup(sessions, saver)
 
@@ -93,8 +95,14 @@ async def supervise(
 
         if not stop.is_set():
             raise RuntimeError("Research worker exited unexpectedly")
+    except asyncio.CancelledError:
+        if stop.is_set():
+            logger.info("Research worker supervisor cancelled for shutdown")
+        else:
+            logger.warning("Research worker supervisor cancelled unexpectedly")
+        raise
     except Exception as exc:
-        logger.error("worker_stopped", error_type=type(exc).__name__)
+        logger.error("Research worker stopped", error_type=type(exc).__name__)
     finally:
         stop.set()
         consumer.cancel()
@@ -110,6 +118,7 @@ async def open_worker(
         cursor = await connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,))
 
         if await cursor.fetchone() != (True,):
+            logger.error("Failed to acquire research worker advisory lock", lock_key=LOCK_KEY)
             raise RuntimeError("Another research worker is already running")
 
         async with sessions.begin() as db:
@@ -117,6 +126,7 @@ async def open_worker(
 
         stop = asyncio.Event()
         task = asyncio.create_task(supervise(connection, sessions, graph, hours, stop))
+        logger.info("Research worker started", lock_key=LOCK_KEY, success=True)
 
         try:
             yield task
@@ -128,3 +138,4 @@ async def open_worker(
 
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            logger.info("Research worker stopped", lock_key=LOCK_KEY)

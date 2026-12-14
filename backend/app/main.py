@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+import structlog
 from fastapi import FastAPI
 
 from app.agent.checkpoints import open_store
@@ -16,6 +17,8 @@ from app.modules.preferences.service import Preferences
 from app.modules.research import runtime
 from app.modules.research.worker import open_worker
 
+logger = structlog.get_logger(__name__)
+
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application, middleware, routers, and lifespan."""
@@ -26,8 +29,10 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         """Manage DB engine, production graph, and background worker across app startup/shutdown."""
         configure_logging(settings)
+        logger.info("Starting backend service", app_name=settings.APP_NAME, env=settings.APP_ENV)
 
         if not settings.CURSOR_SIGNING_KEY:
+            logger.error("Backend startup aborted: missing CURSOR_SIGNING_KEY")
             raise RuntimeError("Configure a private CURSOR_SIGNING_KEY of at least 32 characters.")
 
         app.state.cursor_key = settings.CURSOR_SIGNING_KEY.get_secret_value().encode()
@@ -48,8 +53,10 @@ def create_app() -> FastAPI:
             ):
                 app.state.preferences = Preferences(store)
                 app.state.worker = worker
+                logger.info("Backend service ready", env=settings.APP_ENV, success=True)
                 yield
         finally:
+            logger.info("Backend service shutting down")
             await engine.dispose()
 
     app = FastAPI(

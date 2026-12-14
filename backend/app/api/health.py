@@ -1,6 +1,7 @@
 import asyncio
 from typing import Annotated
 
+import structlog
 from asyncpg import InterfaceError, PostgresError
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
@@ -13,6 +14,7 @@ from app.db.session import get_db
 from app.modules.research.service import require_worker
 
 health_router = APIRouter(prefix="/health", tags=["health"])
+logger = structlog.get_logger(__name__)
 
 
 @health_router.get("/live")
@@ -37,6 +39,11 @@ async def readiness(
         async with asyncio.timeout(timeout):
             await session.execute(text("SELECT 1"))
     except (TimeoutError, SQLAlchemyError, OSError, PostgresError, InterfaceError) as exc:
+        logger.warning(
+            "Database readiness check failed",
+            error_type=type(exc).__name__,
+            timeout_seconds=timeout,
+        )
         raise AppError(
             "Database is unavailable",
             status_code=503,

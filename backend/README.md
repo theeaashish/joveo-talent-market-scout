@@ -375,6 +375,7 @@ The example file includes selected overrides as comments. These are local defaul
 | `PROVIDER_TTL_HOURS` | Optional cap starting before the first search. Repeated rounds and recovery cannot extend it. |
 | `CURSOR_SIGNING_KEY` | Required private random secret of at least 32 characters. |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_HEALTHCHECK_TIMEOUT_SECONDS` | 10, 20 and 2 |
+| `LOG_LEVEL`, `LOG_FILE`, `LOG_TIMEZONE` | `INFO`, unset (stdout only) and `Asia/Kolkata` (`DD MMM YYYY, HH:mm:ss.SSS TZ` for readable logs; JSON stdout remains UTC) |
 | `CORS_ORIGINS`, `CORS_ALLOW_CREDENTIALS` | `["http://localhost:3000"]` and true |
 
 A daily Gemini refusal blocks the shared limiter until the provider day resets. Repeated transient rate limits stop subsequent batches and drafting for that run. The limiter is process-local. Recheck daily usage on restart.
@@ -383,6 +384,22 @@ A daily Gemini refusal blocks the shared limiter until the provider day resets. 
 Settings are loaded from `.env` or the process environment by `app/core/config.py`. `DATABASE_URL` and `TEST_DATABASE_URL` must use the `postgresql+asyncpg://` driver, and `TEST_DATABASE_URL` must name a dedicated test database. Readiness checks have a bounded database deadline controlled by `DB_HEALTHCHECK_TIMEOUT_SECONDS` (2 seconds by default).
 
 The API accepts an incoming `X-Request-ID` of 1–128 ASCII letters, digits, periods, underscores, or hyphens and generates a UUID4 for missing or invalid values. The request ID appears in logs, response headers, and error envelopes. Configure `APP_ENV=staging` or `APP_ENV=prod` for structured JSON logs and generic responses to unhandled exceptions. Locally, raw exception messages are included only when `DEBUG=true`; unhandled exceptions are always logged. Production also disables Swagger UI, ReDoc, and the OpenAPI schema. Supply deployment database credentials through the environment and configure `CORS_ORIGINS` as a JSON list of allowed browser origins.
+
+### Logging and EC2 live-log viewing
+
+Human-readable logs (local stdout and persistent `LOG_FILE` files) use the consistent format:
+
+`REQUEST_ID | TIMESTAMP | LEVEL | FILE:FUNCTION:LINE | MESSAGE | CONTEXT`
+
+HTTP requests use `req:<request_id>`, background research runs use `run:<run_id>`, and startup/infrastructure logs use `SYSTEM`. Readable timestamps default to `Asia/Kolkata` (`DD MMM YYYY, HH:mm:ss.SSS IST`) and can be changed via `LOG_TIMEZONE`, while structured JSON stdout timestamps always remain UTC. Persistent log files rotate at 10 MiB (3 backups) and contain no ANSI escape sequences.
+
+To stream colorized live logs from the persistent log file on EC2 (inside the Compose `api` service):
+
+```sh
+docker compose exec api python -m app.core.log_viewer /app/logs/app.log --follow
+```
+
+For local development, run `make logs` (or pipe any plain-text log file into `uv run python -m app.core.log_viewer -`).
 
 ## Project layout
 

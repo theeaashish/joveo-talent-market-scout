@@ -2,9 +2,10 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from time import monotonic
+from time import monotonic, perf_counter
 from typing import Literal, cast
 
+import structlog
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -27,6 +28,7 @@ from app.providers.llm.budget import Budget, Limiter, provider_limiter
 from app.providers.llm.gemini import Extractor, Generation, Selector
 
 StageObserver = Callable[[str], Awaitable[None]]
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -89,7 +91,10 @@ def build_graph(
 
     async def assess(state: AgentState):
         """Run the intake node and tag pending clarification turns with the clarify route."""
-        await emit("intake_started", turn=len(state.get("exchanges", [])) + 1)
+        turn = len(state.get("exchanges", [])) + 1
+        started_at = perf_counter()
+        logger.debug("Executing graph node", node="intake", turn=turn)
+        await emit("intake_started", turn=turn)
         update = await intake(
             state,
             extract=extract,
@@ -102,11 +107,20 @@ def build_graph(
         if update["questions"]:
             update["route"] = "clarify"
 
+        logger.debug(
+            "Graph node completed",
+            node="intake",
+            turn=turn,
+            route=update.get("route"),
+            has_problem=bool(update.get("problem")),
+            duration_ms=round((perf_counter() - started_at) * 1000, 2),
+        )
         return update
 
     async def plan(state: AgentState, runtime: Runtime[ActiveClock]):
         """Initialize the search plan when a jobs provider is wired, else stop at plan."""
         scope = state.get("scope")
+        logger.debug("Executing graph node", node="plan")
 
         if scope and scope.role and scope.location and scope.country:
             await emit(
@@ -127,11 +141,15 @@ def build_graph(
 
     def after_plan(state: AgentState) -> Literal["choose", "stop"]:
         """Route to tool selection unless planning recorded a terminal problem."""
-        return "stop" if state.get("problem") else "choose"
+        route: Literal["choose", "stop"] = "stop" if state.get("problem") else "choose"
+        logger.debug("Evaluated conditional route", source_node="plan", target_node=route)
+        return route
 
     def after_choice(state: SearchState) -> Literal["fetch", "finish"]:
         """Route to fetch when a validated selection exists, else finalize."""
-        return "fetch" if state["selection"] else "finish"
+        route: Literal["fetch", "finish"] = "fetch" if state["selection"] else "finish"
+        logger.debug("Evaluated conditional route", source_node="choose", target_node=route)
+        return route
 
     graph = StateGraph(SearchState, input_schema=IntakeInput, context_schema=ActiveClock)
     graph.add_node("intake", assess)
@@ -147,9 +165,17 @@ def build_graph(
         async def choose(state: SearchState, runtime: Runtime[ActiveClock]):
             """Select the next search query and update accumulated active time."""
             clock = active_clock(state, runtime)
+            started_at = perf_counter()
+            logger.debug("Executing graph node", node="choose", round_index=state["round_index"])
             await clock.stage("search")
             update = await search.choose(
                 state, jobs, select, quota, fallback_verified, clock.deadline(quota)
+            )
+            logger.debug(
+                "Graph node completed",
+                node="choose",
+                selected=bool(update.get("selection")),
+                duration_ms=round((perf_counter() - started_at) * 1000, 2),
             )
 
             return {**update, "active_seconds": clock.elapsed()}
@@ -157,11 +183,18 @@ def build_graph(
         async def fetch(state: SearchState, runtime: Runtime[ActiveClock]):
             """Execute the selected search tool call and update accumulated active time."""
             clock = active_clock(state, runtime)
+            started_at = perf_counter()
+            logger.debug("Executing graph node", node="fetch", round_index=state["round_index"])
 
             if choice := state["selection"]:
                 await emit("query_selected", **choice.model_dump())
 
             update = await search.fetch(state, jobs, clock.deadline(quota))
+            logger.debug(
+                "Graph node completed",
+                node="fetch",
+                duration_ms=round((perf_counter() - started_at) * 1000, 2),
+            )
 
             return {**update, "active_seconds": clock.elapsed()}
 
@@ -217,12 +250,19 @@ def build_graph(
         def after_search(state: SearchState) -> str:
             """Route after search completion to empty report, analysis partition, or END."""
             if state.get("route") == "no_evidence":
-                return "empty"
+                target = "empty"
+            elif state.get("route") == "analysis_ready" and analyse:
+                target = "partition"
+            else:
+                target = END
 
-            if state.get("route") == "analysis_ready" and analyse:
-                return "partition"
-
-            return END
+            logger.debug(
+                "Evaluated conditional route",
+                source_node="finish",
+                target_node=str(target),
+                route=state.get("route"),
+            )
+            return target
 
         destinations = ["empty", END]
         if analyse is not None:
@@ -239,6 +279,7 @@ def build_graph(
             async def analyse_ads(state: SearchState, runtime: Runtime[ActiveClock]):
                 """Run LLM extraction across batches under the shared active clock and budget."""
                 clock = active_clock(state, runtime)
+                started_at = perf_counter()
                 await clock.stage("analysis")
 
                 await emit(
@@ -255,12 +296,19 @@ def build_graph(
                     monotonic,
                 )
                 update = await market.analyse(state, analyse, budget)
+                logger.debug(
+                    "Graph node completed",
+                    node="analyse",
+                    batches=len(state["batches"]),
+                    duration_ms=round((perf_counter() - started_at) * 1000, 2),
+                )
 
                 return {**update, "active_seconds": clock.elapsed()}
 
             async def build_report(state: SearchState, runtime: Runtime[ActiveClock]):
                 """Compose the final market brief and update accumulated active seconds."""
                 clock = active_clock(state, runtime)
+                started_at = perf_counter()
                 await clock.stage("report")
                 await emit("report_started")
 
@@ -272,6 +320,12 @@ def build_graph(
                     monotonic,
                 )
                 update = await market.compose(state, compose, budget)
+                logger.debug(
+                    "Graph node completed",
+                    node="report",
+                    route=update.get("route"),
+                    duration_ms=round((perf_counter() - started_at) * 1000, 2),
+                )
 
                 return {**update, "active_seconds": clock.elapsed()}
 
@@ -371,13 +425,20 @@ async def start(
         "configurable": {"thread_id": initial["run_id"]},
     }
     if (await graph.aget_state(config)).values:
+        logger.warning("Refused to start existing graph thread", thread_id=initial["run_id"])
         raise ValueError("This run already exists")
 
+    logger.debug("Starting graph invocation", thread_id=initial["run_id"])
     await graph.ainvoke(
         initial, config, durability="sync", context=ActiveClock(monotonic(), observe)
     )
     snapshot = await graph.aget_state(config)
     pending_clarification(snapshot)
+    logger.debug(
+        "Graph invocation finished",
+        thread_id=initial["run_id"],
+        paused=bool(snapshot.interrupts),
+    )
 
     return snapshot
 
@@ -398,14 +459,26 @@ async def resume(
         accepted_checkpoint is not None
         and snapshot.config.get("configurable", {}).get("checkpoint_id") != accepted_checkpoint
     ):
+        logger.warning(
+            "Checkpoint mismatch while resuming graph",
+            thread_id=thread_id,
+            expected_checkpoint=accepted_checkpoint,
+        )
         raise ValueError("Saved clarification changed")
     pause = pending_clarification(snapshot, accepted=accepted_checkpoint is not None)
     if not pause:
+        logger.warning("No pending clarification found during resume", thread_id=thread_id)
         raise ValueError("No pending clarification")
 
     exchange = pause.validate_response(payload)
     response = {"kind": pause.kind, "pause_id": pause.pause_id, "answers": exchange.answers}
 
+    logger.debug(
+        "Resuming graph invocation",
+        thread_id=thread_id,
+        pause_id=pause.pause_id,
+        checkpoint_id=accepted_checkpoint,
+    )
     origin = monotonic() - snapshot.values["active_seconds"]
     await graph.ainvoke(
         Command(resume={snapshot.interrupts[0].id: response}),
@@ -415,5 +488,10 @@ async def resume(
     )
     result = await graph.aget_state(config)
     pending_clarification(result)
+    logger.debug(
+        "Resumed graph invocation finished",
+        thread_id=thread_id,
+        paused=bool(result.interrupts),
+    )
 
     return result

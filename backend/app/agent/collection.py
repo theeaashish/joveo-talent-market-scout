@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from time import monotonic
 
+import structlog
 from langchain_core.tools import tool
 
 from app.agent.activity import emit
@@ -20,6 +21,8 @@ from app.agent.schemas.search import (
 )
 from app.agent.state import SearchState
 from app.providers.jobs.base import JobsError, JobsPage, JobsProvider
+
+logger = structlog.get_logger(__name__)
 
 
 def previous_pages(state: SearchState, query: str) -> list[PageRecord]:
@@ -94,6 +97,14 @@ async def request_page(
         failures.append(error.code)
 
         if attempt or not retry or not error.transient:
+            logger.error(
+                "Job page fetch failed",
+                page=page,
+                days=choice.days,
+                error_code=error.code,
+                attempts=attempt + 1,
+                transient=error.transient,
+            )
             return None
 
         delay = error.retry_after
@@ -101,7 +112,23 @@ async def request_page(
             delay = 1 + random.uniform(0, 0.5)
 
         if monotonic() + delay >= deadline:
+            logger.warning(
+                "Skipping job page retry due to deadline",
+                page=page,
+                days=choice.days,
+                error_code=error.code,
+                delay_seconds=round(delay, 2),
+            )
             return None
+
+        logger.warning(
+            "Retrying job page fetch after transient error",
+            page=page,
+            days=choice.days,
+            error_code=error.code,
+            attempt=attempt + 1,
+            delay_seconds=round(delay, 2),
+        )
 
         if delay > 0:
             await emit(
@@ -152,7 +179,7 @@ def inspect_page(
             losses.update(posting.exclusions)
             date_only += int(posting.exclusions == ["too_old"])
 
-    return PageRecord(
+    record = PageRecord(
         page=page,
         requests=len(failures) + 1,
         failures=failures,
@@ -165,6 +192,18 @@ def inspect_page(
         date_only=date_only,
         exclusions=dict(losses),
     )
+    logger.debug(
+        "Inspected fetched job page",
+        round_index=round_index,
+        page=page,
+        raw=record.raw,
+        duplicates=record.duplicates,
+        malformed=record.malformed,
+        gain=record.gain,
+        date_only=record.date_only,
+        eligible=len(ledger.eligible),
+    )
+    return record
 
 
 async def collect(
@@ -258,6 +297,15 @@ async def collect(
         pages=pages,
         promoted=state["attempts"][-1].promoted,
         outcome=outcome,
+    )
+    logger.info(
+        "Query pagination completed",
+        round_index=index,
+        days=choice.days,
+        pages=len(pages),
+        requests=requests,
+        outcome=outcome,
+        eligible=len(ledger.eligible),
     )
 
     return FetchResult(

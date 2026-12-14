@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+import structlog
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.store.postgres.aio import AsyncPostgresStore
@@ -50,6 +51,8 @@ from app.agent.schemas.search import (
 from app.core.config import get_settings
 from app.providers.llm.budget import Call
 
+logger = structlog.get_logger(__name__)
+
 
 def checkpoint_dsn(database_url: str) -> str:
     """Convert an asyncpg database URL into a psycopg checkpoint DSN with search_path."""
@@ -86,6 +89,7 @@ async def graph_connection(
     database_url: str, *, setup: bool = False
 ) -> AsyncGenerator[AsyncConnection[DictRow]]:
     """Verify the database and restricted search path before either package touches data."""
+    logger.debug("Opening LangGraph PostgreSQL connection", setup=setup)
     async with await AsyncConnection[DictRow].connect(
         checkpoint_dsn(database_url), autocommit=True, prepare_threshold=0, row_factory=dict_row
     ) as conn:
@@ -93,6 +97,7 @@ async def graph_connection(
         target = await cursor.fetchone()
 
         if not target or target["name"] != make_url(database_url).database:
+            logger.error("LangGraph connection database mismatch")
             raise RuntimeError("Unexpected checkpoint database")
 
         if setup:
@@ -103,6 +108,7 @@ async def graph_connection(
         row = await cursor.fetchone()
 
         if not row or row["name"] != "langgraph":
+            logger.error("LangGraph checkpoint schema missing")
             raise RuntimeError("Missing checkpoint schema. Run make checkpoints first.")
 
         yield conn
@@ -175,7 +181,7 @@ async def open_checkpointer(
 async def bootstrap(database_url: str) -> None:
     """Initialize the langgraph schema and checkpoint tables for the target database."""
     async with open_checkpointer(database_url, setup=True), open_store(database_url, setup=True):
-        pass
+        logger.info("LangGraph checkpoint and store schemas initialized", success=True)
 
 
 if __name__ == "__main__":

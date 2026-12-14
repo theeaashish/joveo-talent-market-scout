@@ -4,10 +4,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Literal
 
+import structlog
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from app.agent.schemas.intake import Contract, Currency, PreferenceSnapshot
 from app.core.exceptions import AppError
+
+logger = structlog.get_logger(__name__)
 
 
 class PreferenceUpdate(Contract):
@@ -38,6 +41,7 @@ async def store_operation() -> AsyncGenerator[None]:
         async with asyncio.timeout(3):
             yield
     except Exception as exc:
+        logger.error("Preference store operation failed", error_type=type(exc).__name__)
         raise PreferencesUnavailable("Preferences are temporarily unavailable.") from exc
 
 

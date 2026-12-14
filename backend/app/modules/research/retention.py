@@ -35,17 +35,27 @@ async def cleanup(sessions: Sessions, saver: BaseCheckpointSaver) -> None:
         if purges:
             await db.execute(update(Run).where(Run.id.in_(purges)).values(purge_pending=True))
 
+    if not rows:
+        return
+
+    purged_count = 0
+    cleared_count = 0
     for key, purge, pending in rows:
         if pending:
             try:
                 await saver.adelete_thread(str(key))
             except Exception as exc:
-                logger.warning("checkpoint_cleanup_deferred", error_type=type(exc).__name__)
+                logger.warning(
+                    "Checkpoint cleanup deferred",
+                    run_id=str(key),
+                    error_type=type(exc).__name__,
+                )
                 continue
 
         async with sessions.begin() as db:
             if purge:
                 await db.execute(delete(Run).where(Run.id == key, Run.purge_pending))
+                purged_count += 1
             else:
                 # Housekeeping must not change the user-visible completion timestamp.
                 await db.execute(
@@ -53,3 +63,11 @@ async def cleanup(sessions: Sessions, saver: BaseCheckpointSaver) -> None:
                     .where(Run.id == key, terminal)
                     .values(checkpoint_pending=False, updated_at=Run.updated_at)
                 )
+                cleared_count += 1
+
+    if purged_count or cleared_count:
+        logger.info(
+            "Retention cleanup completed",
+            purged_runs=purged_count,
+            cleared_checkpoints=cleared_count,
+        )

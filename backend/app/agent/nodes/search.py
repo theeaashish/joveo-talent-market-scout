@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Literal
 
+import structlog
 from langchain_core.messages import AIMessage
 
 from app.agent.collection import available_queries, search_tool, within_limits
@@ -25,6 +26,8 @@ from app.providers.jobs.base import JobsProvider
 from app.providers.llm.budget import Budget, Limiter, estimate
 from app.providers.llm.gemini import Selector
 
+logger = structlog.get_logger(__name__)
+
 
 def plan_search(state: AgentState, source: str, limits: SearchLimits) -> dict:
     """Validate the resolved scope and initialize search plan, ledger, and stats."""
@@ -39,6 +42,7 @@ def plan_search(state: AgentState, source: str, limits: SearchLimits) -> dict:
         or not scope.location
         or scope.geography not in ("country", "city", "statewide")
     ):
+        logger.warning("Cannot build search plan from incomplete scope")
         return {
             "problem": RunProblem(
                 code="NEEDS_REVISION",
@@ -72,6 +76,14 @@ def plan_search(state: AgentState, source: str, limits: SearchLimits) -> dict:
         target=state["request"].target,
     )
 
+    logger.info(
+        "Search plan initialized",
+        source=source,
+        country=plan.country,
+        geography=plan.geography,
+        variants_count=len(variants),
+        target=plan.target,
+    )
     return dict(
         route="plan",
         plan=plan,
@@ -163,6 +175,7 @@ async def choose(
             message="Could not obtain a valid search call within budget.",
             recovery="Check model availability and start a new run.",
         )
+        logger.error("Search query selection failed", code=result["problem"].code)
 
     return result
 
@@ -204,6 +217,13 @@ def broaden(state: SearchState) -> dict:
     ledger.promote()
     promoted = len(ledger.eligible) - len(state["eligible_ids"])
     attempts = [*state["attempts"], local_attempt(index, plan, promoted)]
+    logger.info(
+        "Search window broadened",
+        round_index=index,
+        days=plan.windows_days[index],
+        promoted=promoted,
+        eligible=len(ledger.eligible),
+    )
 
     return dict(
         round_index=index,
@@ -264,17 +284,26 @@ def stop_reason(state: SearchState) -> StopReason | None:
 
 def next_search(state: SearchState) -> Literal["choose", "broaden", "finish"]:
     """Choose the next graph edge after filtering or broadening."""
-    if stop_reason(state):
-        return "finish"
-
-    if (
+    reason = stop_reason(state)
+    if reason:
+        decision: Literal["choose", "broaden", "finish"] = "finish"
+    elif (
         state["attempts"][-1].outcome == "local"
         and within_limits(state)
         and available_queries(state)
     ):
-        return "choose"
+        decision = "choose"
+    else:
+        decision = "broaden"
 
-    return "broaden"
+    logger.debug(
+        "Evaluated search routing",
+        decision=decision,
+        stop_reason=reason,
+        round_index=state["round_index"],
+        eligible=len(state["eligible_ids"]),
+    )
+    return decision
 
 
 def finish(state: SearchState) -> dict:
@@ -333,5 +362,27 @@ def finish(state: SearchState) -> dict:
                     message="The job provider could not complete the search.",
                     recovery="Check provider access and quota, then try again.",
                 )
+
+    stats = state["stats"]
+    if route == "stop":
+        logger.warning(
+            "Search phase stopped with problem",
+            route=route,
+            stop_reason=reason,
+            problem_code=problem.code if problem else None,
+            raw=stats.raw,
+            duplicates=stats.duplicates,
+            eligible=len(state["eligible_ids"]),
+        )
+    else:
+        logger.info(
+            "Search phase finished",
+            route=route,
+            stop_reason=reason,
+            raw=stats.raw,
+            duplicates=stats.duplicates,
+            eligible=len(state["eligible_ids"]),
+            warning_count=len(warnings),
+        )
 
     return dict(route=route, stop_reason=reason, problem=problem, warnings=warnings)

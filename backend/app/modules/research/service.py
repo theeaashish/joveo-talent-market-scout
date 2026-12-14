@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 from uuid import UUID
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +15,8 @@ from app.db.models import ResearchRun
 from app.modules.preferences.service import Preferences, PreferencesUnavailable
 from app.modules.research.activity import append
 from app.modules.research.repository import at_capacity, expired, owned_run
+
+logger = structlog.get_logger(__name__)
 
 
 def digest(value: object) -> str:
@@ -72,11 +75,17 @@ async def create_run(
             if existing.request_digest != fingerprint:
                 raise ConflictError("Key already used for another request.", code="KEY_CONFLICT")
 
+            logger.info(
+                "Research run replayed",
+                run_id=str(existing.id),
+                status=existing.status,
+            )
             return existing, False
 
         require_worker(worker)
 
         if await at_capacity(db, owner):
+            logger.warning("Research run rejected due to capacity limit")
             raise CapacityExceeded("Wait for open research to finish before starting another run.")
 
     # Admission is serialized by the caller. Release the DB connection before Store I/O.
@@ -87,6 +96,7 @@ async def create_run(
     except PreferencesUnavailable:
         defaults = PreferenceSnapshot()
         warnings.append("PREFERENCES_UNAVAILABLE")
+        logger.warning("Preferences unavailable during run creation; using defaults")
 
     async with db.begin():
         require_worker(worker)
@@ -102,6 +112,13 @@ async def create_run(
         )
         db.add(run)
 
+    logger.info(
+        "Research run queued",
+        run_id=str(run.id),
+        target=body.target,
+        warning_count=len(warnings),
+        success=True,
+    )
     return run, True
 
 
@@ -124,6 +141,7 @@ async def queue_resume(
             if receipt["digest"] != fingerprint:
                 raise ConflictError("This pause was already answered.", code="REPLY_CONFLICT")
 
+            logger.info("Clarification reply replayed", run_id=str(run.id), pause_id=body.pause_id)
             return run, False
 
         pause = run.pause
@@ -154,4 +172,11 @@ async def queue_resume(
         run.status = "queued"
         run.queued_at = datetime.now(UTC)
 
+    logger.info(
+        "Clarification answers queued for resume",
+        run_id=str(run.id),
+        turn=pause["ordinal"],
+        questions=len(exchange.answers),
+        success=True,
+    )
     return run, True

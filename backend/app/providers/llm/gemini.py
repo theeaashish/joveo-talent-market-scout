@@ -57,19 +57,30 @@ def provider_failure(error: Exception) -> Unavailable:
     if code == 400:
         # Never log provider bodies: they can echo prompts or private job data.
         if "too many states" in str(cause).lower() and "schema" in str(cause).lower():
-            logger.warning("gemini_request_rejected", status=400, reason="schema_complexity")
+            logger.warning("Gemini request rejected", status=400, reason="schema_complexity")
             return SchemaRejected()
-        logger.warning("gemini_request_rejected", status=400, reason="invalid_request")
+        logger.warning("Gemini request rejected", status=400, reason="invalid_request")
 
     if code != 429 and not isinstance(error, ModelRateLimitError):
-        return Unavailable(retry_delay(error))
+        delay = retry_delay(error)
+        logger.warning(
+            "Gemini provider request failed",
+            status=code,
+            error_type=type(cause).__name__,
+            retryable=delay is not None,
+            delay_seconds=delay,
+        )
+        return Unavailable(delay)
 
     # Daily and zero-allocation limits do not clear with a short RetryInfo wait.
     details = str(getattr(cause, "details", "")) + " " + str(cause)
     if re.search(r"per[ _-]?day|daily|limit[\s'\":=]+0\b", details, re.I):
+        logger.warning("Gemini daily quota exhausted", status=code)
         return QuotaExceeded()
 
-    return QuotaExceeded(retry_delay(error))
+    delay = retry_delay(error)
+    logger.warning("Gemini rate limit encountered", status=code, delay_seconds=delay)
+    return QuotaExceeded(delay)
 
 
 def retry_delay(error: Exception) -> float | None:
@@ -142,12 +153,17 @@ def check_response(raw: AIMessage) -> None:
     feedback = raw.response_metadata.get("prompt_feedback") or {}
 
     if feedback.get("block_reason"):
+        logger.warning(
+            "Gemini response blocked by safety filter", block_reason=feedback.get("block_reason")
+        )
         raise Unavailable()
 
     if finish in ("MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL"):
+        logger.warning("Gemini generation incomplete", finish_reason=finish)
         raise ValueError("Incomplete generation")
 
     if finish not in ("STOP", None):
+        logger.warning("Gemini generation stopped unexpectedly", finish_reason=finish)
         raise Unavailable()
 
 

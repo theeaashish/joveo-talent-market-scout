@@ -2,7 +2,7 @@
 
 UV := uv run --locked
 
-.PHONY: checkpoints help install db up down dev migrate upgrade downgrade migrate-check lint lint-fix format format-check typecheck test test-cov check clean
+.PHONY: checkpoints help install db up down dev logs migrate upgrade downgrade migrate-check lint lint-fix format format-check typecheck test test-cov check clean
 
 help: ## List available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -26,6 +26,9 @@ down: ## Stop the Compose services
 
 dev: ## Run the API locally with reload
 	$(UV) uvicorn app.main:app --reload
+
+logs: ## Follow persistent logs with ANSI colors
+	$(UV) python -m app.core.log_viewer logs/app.log -f
 
 migrate: export MIGRATION_MESSAGE := $(value msg)
 migrate: ## Generate a migration with msg="description"

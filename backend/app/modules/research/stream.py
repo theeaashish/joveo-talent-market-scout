@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from time import monotonic
 from uuid import UUID, uuid5
 
+import structlog
 from ag_ui.core import (
     ActivitySnapshotEvent,
     CustomEvent,
@@ -28,6 +29,7 @@ from app.modules.research.execution import Sessions
 
 POLL_SECONDS = 0.5
 HEARTBEAT_SECONDS = 15
+logger = structlog.get_logger(__name__)
 
 
 async def snapshot(sessions: Sessions, owner: str, run_id: UUID) -> tuple[str, dict, list[dict]]:
@@ -106,6 +108,12 @@ async def observe(request: Request, owner: str, run_id: UUID) -> StreamingRespon
 
     async def events() -> AsyncIterator[str]:
         """Poll run snapshots and yield SSE-formatted AG-UI events until terminal or disconnect."""
+        logger.info(
+            "SSE stream connected",
+            run_id=thread,
+            execution_id=execution,
+            initial_status=initial["status"],
+        )
         yield encode(RunStartedEvent(thread_id=thread, run_id=execution))
 
         state = initial
@@ -139,6 +147,14 @@ async def observe(request: Request, owner: str, run_id: UUID) -> StreamingRespon
                 )
 
                 if status not in ("queued", "running"):
+                    logger.info(
+                        "SSE stream closed on terminal event",
+                        run_id=thread,
+                        execution_id=execution,
+                        status=status,
+                        result_kind=state["result_kind"],
+                        error_code=state["error_code"],
+                    )
                     yield encode(finish(thread, execution, state))
                     return
 
@@ -149,21 +165,39 @@ async def observe(request: Request, owner: str, run_id: UUID) -> StreamingRespon
                 last_send = monotonic()
 
             if request.app.state.worker.done():
+                logger.warning(
+                    "SSE stream closed because worker is unavailable",
+                    run_id=thread,
+                    execution_id=execution,
+                )
                 yield encode(RunErrorEvent(code="WORKER_UNAVAILABLE", message="Check run status."))
                 return
 
             await asyncio.sleep(POLL_SECONDS)
 
             if await request.is_disconnected():
+                logger.info("SSE client disconnected", run_id=thread, execution_id=execution)
                 return
 
             try:
                 current, state, history = await snapshot(sessions, owner, run_id)
-            except Exception:
+            except Exception as exc:
+                logger.error(
+                    "SSE stream failed to read run snapshot",
+                    run_id=thread,
+                    execution_id=execution,
+                    error_type=type(exc).__name__,
+                )
                 yield encode(RunErrorEvent(code="STREAM_UNAVAILABLE", message="Check run status."))
                 return
 
             if current != execution:
+                logger.info(
+                    "SSE stream closed due to superseded execution",
+                    run_id=thread,
+                    execution_id=execution,
+                    new_execution_id=current,
+                )
                 yield encode(
                     RunErrorEvent(code="RUN_CHANGED", message="Reconnect for the new execution.")
                 )
