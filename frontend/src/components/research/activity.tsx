@@ -10,7 +10,6 @@ import {
   FileText,
   Globe,
   Lightbulb,
-  LoaderCircle,
   MessageCircle,
   RotateCw,
   Search,
@@ -183,19 +182,11 @@ export function ResearchActivity({
           }
           className="-ms-1.5 inline-flex w-fit items-center gap-2 rounded-control px-1.5 py-1 text-[13px] font-medium text-ink-2 transition-colors duration-150 hover:text-ink disabled:cursor-default disabled:hover:text-ink-2"
         >
-          {live ? (
-            <LoaderCircle
-              aria-hidden
-              strokeWidth={1.75}
-              className="size-3.5 shrink-0 text-ink-2 motion-safe:animate-spin"
-            />
-          ) : (
-            <Lightbulb
-              aria-hidden
-              strokeWidth={1.75}
-              className="size-3.5 shrink-0 text-ink-3"
-            />
-          )}
+          <Lightbulb
+            aria-hidden
+            strokeWidth={1.75}
+            className={`size-3.5 shrink-0 ${live ? "text-ink-2" : "text-ink-3"}`}
+          />
           <span
             role={live ? "status" : undefined}
             className={live ? "thought-shimmer" : undefined}

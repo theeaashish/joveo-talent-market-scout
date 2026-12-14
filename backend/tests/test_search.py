@@ -847,3 +847,31 @@ async def test_last_request_can_promote_date_only_matches():
     assert [attempt.days for attempt in state["attempts"]] == [30, 45, 60]
     assert state["stop_reason"] == "TARGET_MET"
     assert state["eligible_ids"] == ["p0001"]
+
+
+def test_adzuna_assigns_annual_currency_by_country():
+    """Verify Adzuna sets market currency and annual period only when pay is present."""
+    from app.providers.jobs.adzuna import parse_listing
+
+    in_row = parse_listing(
+        job(1, salary_min="1200000", salary_max="3000000", salary_is_predicted="0"),
+        country="IN",
+    )
+    us_row = parse_listing(
+        job(2, salary_min="150000", salary_max="200000", salary_is_predicted="0"),
+        country="US",
+    )
+    no_pay = parse_listing(job(3), country="IN")
+    unknown_market = parse_listing(
+        job(4, salary_min="50000", salary_max="60000", salary_is_predicted="0"),
+        country="DE",
+    )
+
+    assert in_row and in_row.salary_currency == "INR" and in_row.salary_period == "year"
+    assert us_row and us_row.salary_currency == "USD" and us_row.salary_period == "year"
+    assert no_pay and no_pay.salary_currency is None and no_pay.salary_period is None
+    assert (
+        unknown_market
+        and unknown_market.salary_currency is None
+        and unknown_market.salary_period is None
+    )

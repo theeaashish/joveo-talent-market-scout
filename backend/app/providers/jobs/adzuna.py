@@ -17,6 +17,8 @@ from app.providers.jobs.base import JobsError, JobsPage
 
 BODY_LIMIT = 2 * 1024 * 1024
 LINK = re.compile(r"https://(?:www\.)?adzuna\.(?:com|co\.uk|in|co\.in)/jobs/land/ad/\d{1,32}")
+# Adzuna normalizes salary_min/salary_max to annual local-currency values per country endpoint.
+MARKET_CURRENCIES = {"IN": "INR", "US": "USD"}
 
 
 def _safe_log(record: logging.LogRecord) -> bool:
@@ -66,7 +68,7 @@ def amount(value: object) -> str | None:
     return None
 
 
-def parse_listing(row: object) -> Listing | None:
+def parse_listing(row: object, *, country: str | None = None) -> Listing | None:
     """Map a raw Adzuna JSON result dictionary into a sanitized Listing, or None."""
     if not isinstance(row, dict):
         return None
@@ -82,6 +84,10 @@ def parse_listing(row: object) -> Listing | None:
     identifier = str(raw_id) if type(raw_id) in (int, str) else ""
     url = str(row.get("redirect_url", "")).split("?")[0]
     predicted = {"true": True, "1": True, "false": False, "0": False}
+    salary_min = amount(row.get("salary_min"))
+    salary_max = amount(row.get("salary_max"))
+    currency = MARKET_CURRENCIES.get(country.upper()) if country else None
+    has_unit = bool((salary_min or salary_max) and currency)
 
     return Listing(
         provider_id=identifier if re.fullmatch(r"[\w.-]{1,128}", identifier) else None,
@@ -96,8 +102,10 @@ def parse_listing(row: object) -> Listing | None:
         snippet=clean(row.get("description"), 8192),
         snippet_incomplete=True,
         source_cut=isinstance(row.get("description"), str) and len(row["description"]) > 8192,
-        salary_min=amount(row.get("salary_min")),
-        salary_max=amount(row.get("salary_max")),
+        salary_min=salary_min,
+        salary_max=salary_max,
+        salary_currency=currency if has_unit else None,
+        salary_period="year" if has_unit else None,
         salary_is_predicted=predicted.get(str(row.get("salary_is_predicted")).lower()),
     )
 
@@ -197,4 +205,7 @@ class Adzuna:
 
         rows = payload["results"]
 
-        return JobsPage(raw=len(rows), rows=[parse_listing(row) for row in rows[:allowance]])
+        return JobsPage(
+            raw=len(rows),
+            rows=[parse_listing(row, country=selection.country) for row in rows[:allowance]],
+        )
